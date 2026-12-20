@@ -84,6 +84,24 @@ public class ArrangeActivity extends Activity {
     private TextView info;
     private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn;
     private FM1Import importer;
+    private Button loopBtn;
+    private volatile boolean looping;
+
+    /** What Loop repeats: the selected clips' span if any are selected, else the whole song. {start, end} in beats. */
+    private double[] loopRange() {
+        double a = Double.MAX_VALUE, b = 0;
+        java.util.List<Item> pick = new ArrayList<>(sel);
+        if (pick.isEmpty()) { a = 0; b = songBeats(); }
+        else for (Item x : pick) { a = Math.min(a, x.start); b = Math.max(b, x.start + x.length); }
+        return new double[]{a, b};
+    }
+
+    private GradientDrawable roundBg(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(10));
+        return d;
+    }
     private volatile VocalTake take;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -117,6 +135,15 @@ public class ArrangeActivity extends Activity {
         playBtn = button("▶ Play", ACCENT, Color.BLACK);
         playBtn.setOnClickListener(v -> { if (playing) stop(); else play(); });
         top.addView(playBtn, btnLp());
+        loopBtn = button("↻ Loop: off", BTN, TEXT);
+        loopBtn.setOnClickListener(v -> {
+            looping = !looping;
+            loopBtn.setText(looping ? "↻ Loop: on" : "↻ Loop: off");
+            loopBtn.setBackground(roundBg(looping ? 0xFF3DD68C : BTN));
+            loopBtn.setTextColor(looping ? Color.BLACK : TEXT);
+            lanes.invalidate();
+        });
+        top.addView(loopBtn, btnLp());
         snapBtn = button("Snap: beat", BTN, TEXT);
         snapBtn.setOnClickListener(v -> cycleSnap());
         top.addView(snapBtn, btnLp());
@@ -446,6 +473,10 @@ public class ArrangeActivity extends Activity {
 
     private void play() {
         if (take != null && take.isRunning()) return;
+        if (looping) {                                   // start inside the loop
+            double[] r = loopRange();
+            if (playFrom < r[0] || playFrom >= r[1]) playFrom = r[0];
+        }
         if (sources.isEmpty() || songBeats() <= playFrom) { playFrom = 0; }
         playing = true;
         playBtn.setText("■ Stop");
@@ -509,25 +540,46 @@ public class ArrangeActivity extends Activity {
         at.play();
         double fpb = framesPerBeat();
         long frame = Math.round(fromBeat * fpb);
-        long end = Math.round(songBeats() * fpb);
         float[] out = new float[block * ch];
+        float[] part = new float[block * ch];
         List<Item> snapshot = new ArrayList<>();
         long written = 0;
+        // where each written chunk came from, to place the playhead while it loops: {written, songFrame}
+        java.util.ArrayDeque<long[]> marks = new java.util.ArrayDeque<>();
+        marks.add(new long[]{0, frame});
         try {
-            while (playing && frame < end) {
+            for (;;) {
+                if (!playing) break;
+                boolean loop = looping;
+                double[] r = loop ? loopRange() : null;
+                long end = loop ? Math.round(r[1] * fpb) : Math.round(songBeats() * fpb);
+                long ls = loop ? Math.round(r[0] * fpb) : 0;
+                if (loop && end - ls < rate / 20) loop = false;     // nothing to loop
+                if (loop && (frame >= end || frame < ls)) { frame = ls; marks.add(new long[]{written, frame}); }
+                if (!loop && frame >= end) break;
                 java.util.Arrays.fill(out, 0);
-                mix(frame, out, block, snapshot);
-                for (int i = 0; i < out.length; i++) out[i] = Math.max(-1f, Math.min(1f, out[i]));
-                at.write(out, 0, out.length, AudioTrack.WRITE_BLOCKING);
-                frame += block;
-                written += block;
-                int head = at.getPlaybackHeadPosition();
-                playBeat = fromBeat + head / fpb;
+                int n = (int) Math.min(block, end - frame);
+                mix(frame, out, n, snapshot);
+                frame += n;
+                if (loop && n < block) {                         // wrap inside this block: seamless
+                    frame = ls;
+                    marks.add(new long[]{written + n, frame});
+                    int m = block - n;
+                    java.util.Arrays.fill(part, 0);
+                    mix(frame, part, m, snapshot);
+                    System.arraycopy(part, 0, out, n * 2, m * 2);
+                    frame += m;
+                    n = block;
+                }
+                for (int i = 0; i < n * 2; i++) out[i] = Math.max(-1f, Math.min(1f, out[i]));
+                at.write(out, 0, n * 2, AudioTrack.WRITE_BLOCKING);
+                written += n;
+                playBeat = headBeat(at.getPlaybackHeadPosition(), marks, fpb);
             }
             if (playing) {   // let the buffer play out
                 long until = System.currentTimeMillis() + 1000;
                 while (playing && at.getPlaybackHeadPosition() < written && System.currentTimeMillis() < until) {
-                    playBeat = fromBeat + at.getPlaybackHeadPosition() / fpb;
+                    playBeat = headBeat(at.getPlaybackHeadPosition(), marks, fpb);
                     Thread.sleep(20);
                 }
             }
@@ -537,6 +589,17 @@ public class ArrangeActivity extends Activity {
             at.release();
             playing = false;
         }
+    }
+
+    /** The song position being heard, from how far the player has got and where each chunk came from. */
+    private static double headBeat(long head, java.util.ArrayDeque<long[]> marks, double fpb) {
+        while (marks.size() > 1) {
+            java.util.Iterator<long[]> it = marks.iterator();
+            it.next();
+            if (it.next()[0] <= head) marks.pollFirst(); else break;
+        }
+        long[] m = marks.peekFirst();
+        return (m[1] + (head - m[0])) / fpb;
     }
 
     // ---- the FM-1: import new parts, put an import back ----------------------------------------------
@@ -968,6 +1031,14 @@ public class ArrangeActivity extends Activity {
                 if (x < labelW - dp(2)) continue;
                 p.setColor(DIM);
                 c.drawText(String.valueOf(Math.round(b) / 4 + 1), x + dp(3), rulerH - dp(9), p);
+            }
+            if (looping) {
+                double[] r = loopRange();
+                float a = Math.max(labelW, xOf(r[0])), b = xOf(r[1]);
+                if (b > a) {
+                    p.setColor(0x553DD68C);
+                    c.drawRect(a, dp(3), b, rulerH - dp(3), p);
+                }
             }
             p.setColor(DIM);
             p.setTextSize(dp(10));

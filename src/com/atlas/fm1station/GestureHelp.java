@@ -59,7 +59,7 @@ final class GestureHelp {
 
         add(a, list, SCROLL, "Two fingers, drag", "Scroll anywhere: left, right, up, down.");
         add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out.");
-        add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways.");
+        add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways. With Loop on, the green band shows what repeats: the selected clips, or the whole song.");
         add(a, list, NAMES, "Track names", "Tap: mute or unmute. Hold: solo (only soloed lanes play). Drag: scroll up and down.");
         add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
         add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it.");

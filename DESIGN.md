@@ -43,6 +43,8 @@ on the FM-1, record those into the same tune, and place them where needed.
 - 0.18 (owner's asks): hold a lane name = SOLO (only soloed lanes play; saved). Hold a clip = add/remove it from a
   multi-selection; with several selected, taps toggle, dragging one moves the group, "Copy N after" copies the group
   as one block after its end (relative places kept). "Select all / none" button; then tap to leave some out.
+- 0.19: "↻ Loop" toggle: repeats the selected clips' span, or the whole song if nothing is selected; seamless wrap
+  inside an audio block; green band on the ruler shows the range; range follows selection changes while playing.
 - Tempo across imports: a song has one tempo. Import compares the FM-1's tempo with the song's and offers "Set FM-1 to
   <song BPM> and import" (SLOOP: SET global BPM, whole numbers) or import anyway. Time-stretching clips is not built.
 - Track count: SLOOP has 4 tracks (NTRK 4: 3 synth + drums; drums have 16 lanes/sounds). The owner mentioned "16
