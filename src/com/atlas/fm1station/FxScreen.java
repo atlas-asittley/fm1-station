@@ -172,6 +172,28 @@ final class FxScreen {
         Runnable[] refresh = new Runnable[1];
         java.util.List<Runnable> updaters = new java.util.ArrayList<>();
         refresh[0] = () -> { for (Runnable r : updaters) r.run(); };
+        Effect.Preset[] presets = Effect.presets(e.type);
+        if (presets.length > 0) {                       // one tap sets everything
+            LinearLayout pc = card();
+            pc.addView(label("Presets", 15, TEXT, true));
+            TextView pnote = label("Tap one to start from it, then adjust anything below.", 13, DIM, false);
+            pc.addView(pnote);
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(a);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = new LinearLayout(a);
+            for (Effect.Preset pr : presets) {
+                Button b = small(pr.name);
+                b.setOnClickListener(v -> { e.apply(pr); refresh[0].run(); host.changed(); pnote.setText(pr.name + " set. Adjust anything below."); });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
+                lp.rightMargin = dp(6);
+                row.addView(b, lp);
+            }
+            hs.addView(row);
+            LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hl.topMargin = dp(8);
+            pc.addView(hs, hl);
+            list.addView(pc, gap());
+        }
         for (Effect.Param p : e.params) {
             LinearLayout c = card();
             LinearLayout line = new LinearLayout(a);

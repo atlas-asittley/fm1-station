@@ -44,6 +44,65 @@ abstract class Effect {
         }
     }
 
+    /** A named set of values for some of an effect's settings. */
+    static final class Preset {
+        final String name;
+        final Object[] kv;   // key, value, key, value…
+        Preset(String name, Object... kv) { this.name = name; this.kv = kv; }
+    }
+
+    /** Ready-made settings per effect, for when you don't want to set every value yourself. */
+    static Preset[] presets(String type) {
+        switch (type) {
+            case "Compressor": return new Preset[]{
+                    new Preset("Gentle vocal", "threshold", -18.0, "ratio", 3.0, "attack", 10.0, "release", 150.0, "makeup", 4.0, "mix", 100.0),
+                    new Preset("Upfront vocal", "threshold", -26.0, "ratio", 4.0, "attack", 5.0, "release", 100.0, "makeup", 9.0, "mix", 100.0),
+                    new Preset("Heavy squash", "threshold", -40.0, "ratio", 12.0, "attack", 1.0, "release", 80.0, "makeup", 18.0, "mix", 100.0),
+                    new Preset("Parallel punch", "threshold", -40.0, "ratio", 8.0, "attack", 1.0, "release", 60.0, "makeup", 18.0, "mix", 40.0),
+                    new Preset("Drums glue", "threshold", -20.0, "ratio", 4.0, "attack", 25.0, "release", 120.0, "makeup", 5.0, "mix", 100.0),
+            };
+            case "Reverb": return new Preset[]{
+                    new Preset("Subtle room", "kind", 0.0, "mix", 12.0, "size", 50.0, "tone", 45.0, "predelay", 8.0, "width", 80.0),
+                    new Preset("Vocal hall", "kind", 1.0, "mix", 25.0, "size", 85.0, "tone", 55.0, "predelay", 30.0, "width", 100.0),
+                    new Preset("Bright plate", "kind", 2.0, "mix", 22.0, "size", 75.0, "tone", 85.0, "predelay", 10.0, "width", 100.0),
+                    new Preset("Huge cathedral", "kind", 3.0, "mix", 40.0, "size", 97.0, "tone", 40.0, "predelay", 45.0, "width", 100.0),
+                    new Preset("Tight booth", "kind", 4.0, "mix", 15.0, "size", 25.0, "tone", 50.0, "predelay", 2.0, "width", 60.0),
+            };
+            case "Delay": return new Preset[]{
+                    new Preset("Slapback", "time", 0.0, "mix", 25.0, "feedback", 0.0, "tone", 60.0, "pingpong", 0.0),
+                    new Preset("Eighth echo", "time", 1.0, "mix", 22.0, "feedback", 30.0, "tone", 60.0, "pingpong", 0.0),
+                    new Preset("Dotted eighth", "time", 2.0, "mix", 25.0, "feedback", 40.0, "tone", 65.0, "pingpong", 0.0),
+                    new Preset("Wide ping-pong", "time", 1.0, "mix", 30.0, "feedback", 45.0, "tone", 60.0, "pingpong", 1.0),
+                    new Preset("Long dark echo", "time", 5.0, "mix", 30.0, "feedback", 70.0, "tone", 25.0, "pingpong", 0.0),
+            };
+            case "Distortion": return new Preset[]{
+                    new Preset("Warm saturation", "kind", 0.0, "drive", 8.0, "tone", 60.0, "mix", 100.0, "output", -3.0),
+                    new Preset("Crunch", "kind", 1.0, "drive", 18.0, "tone", 55.0, "mix", 100.0, "output", -8.0),
+                    new Preset("Fuzz", "kind", 2.0, "drive", 32.0, "tone", 50.0, "mix", 100.0, "output", -12.0),
+                    new Preset("Telephone", "kind", 1.0, "drive", 14.0, "tone", 8.0, "mix", 100.0, "output", -4.0),
+                    new Preset("Grit underneath", "kind", 1.0, "drive", 24.0, "tone", 60.0, "mix", 30.0, "output", -2.0),
+            };
+            case "Phaser": return new Preset[]{
+                    new Preset("Slow sweep", "rate", 0.2, "depth", 70.0, "feedback", 30.0, "mix", 50.0),
+                    new Preset("Fast swirl", "rate", 2.5, "depth", 60.0, "feedback", 40.0, "mix", 50.0),
+                    new Preset("Deep and sharp", "rate", 0.5, "depth", 100.0, "feedback", 80.0, "mix", 60.0),
+            };
+            case "Flanger": return new Preset[]{
+                    new Preset("Gentle", "rate", 0.15, "depth", 1.5, "delay", 1.5, "feedback", 30.0, "mix", 40.0),
+                    new Preset("Jet", "rate", 0.1, "depth", 4.0, "delay", 0.8, "feedback", 70.0, "mix", 50.0),
+                    new Preset("Metallic", "rate", 0.4, "depth", 2.0, "delay", 2.0, "feedback", -85.0, "mix", 55.0),
+            };
+            default: return new Preset[0];
+        }
+    }
+
+    void apply(Preset pr) {
+        for (int i = 0; i + 1 < pr.kv.length; i += 2) {
+            Param x = p((String) pr.kv[i]);
+            x.v = Math.max(x.min, Math.min(x.max, (Double) pr.kv[i + 1]));
+        }
+    }
+
     final String type;
     final int rate;
     volatile boolean on = true;

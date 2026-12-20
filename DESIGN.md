@@ -60,6 +60,8 @@ on the FM-1, record those into the same tune, and place them where needed.
   meter. Reverb: kinds Room/Hall/Plate/Cathedral/Small booth (presets of size/tone/pre-delay), mix, size, tone,
   pre-delay, width. Delay: tempo-synced times, mix, repeats, tone, ping-pong. Distortion: warm/crunch/fuzz, drive,
   tone, mix, output. Phaser, Flanger. 0.22's two sliders migrate into a chain. Pitch correction not built yet.)
+  0.26: 3-5 presets per effect (Effect.presets), a row of buttons atop each effect's page. All DSP written in-house
+  from textbook designs; the reverb follows the published Freeverb structure (public domain); no outside code.
   The owner's spec: add effects as a chain in an order you choose (compression then reverb, or the
   reverse), reorder them, and tap one to open its detailed settings. Wanted types: compressor (heavier, more
   controls: threshold, ratio, attack, release, make-up), reverb (several kinds, mix/wet level, size, decay...),
