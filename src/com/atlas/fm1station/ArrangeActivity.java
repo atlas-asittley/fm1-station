@@ -182,7 +182,7 @@ public class ArrangeActivity extends Activity {
             }
             ui.post(() -> {
                 info.setText(sources.isEmpty() ? "No clips in this tune." : String.format(Locale.US,
-                        "%d lanes · %s BPM. Drag a clip to move it. Tap it, then drag its ends to shorten or lengthen.",
+                        "%d lanes · %s BPM. Two fingers: pinch to zoom, drag to scroll (or drag the bar numbers or the names). One finger on a clip: move it; tap it, then drag its ends.",
                         sources.size(), fmt(bpm)));
                 lanes.requestLayout();
                 lanes.invalidate();
@@ -453,14 +453,23 @@ public class ArrangeActivity extends Activity {
         final float labelW = dp(92), rulerH = dp(28), laneH = dp(64), edge = dp(22);
         float pxPerBeat = dp(36);
         double scrollBeats = 0;
+        float scrollY = 0;
+
+        float yOf(int lane) { return rulerH + lane * laneH - scrollY; }
+
+        int laneAt(float y) { return (int) Math.floor((y - rulerH + scrollY) / laneH); }
+
+        float maxScrollY() { return Math.max(0, rulerH + sources.size() * laneH + dp(8) - getHeight()); }
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         // touch state
-        private static final int NONE = 0, MOVE = 1, LEFT = 2, RIGHT = 3, PAN = 4, RULER = 5;
+        private static final int NONE = 0, MOVE = 1, LEFT = 2, RIGHT = 3, PAN = 4, RULER = 5, TWO = 6;
         private int mode = NONE;
         private Item touched;
         private float downX, downY;
         private double origStart, origOffset, origLength, origScroll;
+        private float origScrollY, origPx, dist0, midX0, midY0;
+        private double anchorBeat;
         private boolean dragged;
 
         LanesView(Context c) {
@@ -496,15 +505,12 @@ public class ArrangeActivity extends Activity {
                 p.setColor(bar ? 0xFF3A4050 : 0xFF242833);
                 p.setStrokeWidth(bar ? dp(2) : dp(1));
                 c.drawLine(x, rulerH, x, h, p);
-                if (bar) {
-                    p.setColor(DIM);
-                    p.setTextSize(dp(12));
-                    c.drawText(String.valueOf(Math.round(b) / 4 + 1), x + dp(3), rulerH - dp(9), p);
-                }
             }
+            c.save();
+            c.clipRect(0, rulerH, w, h);
             // lanes
             for (int i = 0; i < sources.size(); i++) {
-                float y = rulerH + i * laneH;
+                float y = yOf(i);
                 p.setColor(0xFF242833);
                 p.setStrokeWidth(dp(1));
                 c.drawLine(0, y + laneH, w, y + laneH, p);
@@ -513,7 +519,7 @@ public class ArrangeActivity extends Activity {
             for (Item x : items) {
                 Source s = sources.get(x.lane);
                 int col = LANE_COLORS[x.lane % LANE_COLORS.length];
-                float top = rulerH + x.lane * laneH + dp(5), bot = top + laneH - dp(10);
+                float top = yOf(x.lane) + dp(5), bot = top + laneH - dp(10);
                 float l = Math.max(labelW, xOf(x.start)), r = xOf(x.start + x.length);
                 if (r <= labelW || l >= w) continue;
                 RectF rc = new RectF(l + dp(1), top, r - dp(1), bot);
@@ -554,7 +560,7 @@ public class ArrangeActivity extends Activity {
             c.drawRect(0, 0, labelW, h, p);
             p.setTextSize(dp(13));
             for (int i = 0; i < sources.size(); i++) {
-                float y = rulerH + i * laneH;
+                float y = yOf(i);
                 p.setColor(LANE_COLORS[i % LANE_COLORS.length]);
                 String[] parts = sources.get(i).name.split(" · ", 2);
                 c.drawText(parts[0], dp(6), y + laneH / 2 - (parts.length > 1 ? dp(2) : -dp(5)), p);
@@ -567,6 +573,21 @@ public class ArrangeActivity extends Activity {
                     p.setTextSize(dp(13));
                 }
             }
+            c.restore();
+            // ruler with bar numbers, on top
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF1C1F26);
+            c.drawRect(0, 0, w, rulerH, p);
+            p.setTextSize(dp(12));
+            for (double b = Math.max(0, Math.floor(scrollBeats / 4) * 4); b <= last; b += 4) {
+                float x = xOf(b);
+                if (x < labelW - dp(2)) continue;
+                p.setColor(DIM);
+                c.drawText(String.valueOf(Math.round(b) / 4 + 1), x + dp(3), rulerH - dp(9), p);
+            }
+            p.setColor(DIM);
+            p.setTextSize(dp(10));
+            c.drawText("bar", dp(6), rulerH - dp(9), p);
             // playhead
             double ph = playing ? playBeat : playFrom;
             float px = xOf(ph);
@@ -583,8 +604,10 @@ public class ArrangeActivity extends Activity {
                 case MotionEvent.ACTION_DOWN: {
                     downX = x; downY = y; dragged = false; touched = null;
                     origScroll = scrollBeats;
+                    origScrollY = scrollY;
+                    getParent().requestDisallowInterceptTouchEvent(true);
                     if (y < rulerH) { mode = RULER; return true; }
-                    int lane = (int) ((y - rulerH) / laneH);
+                    int lane = laneAt(y);
                     double b = beatOf(x);
                     mode = PAN;
                     if (selected != null && selected.lane == lane) {   // a selected clip's ends come first
@@ -602,8 +625,34 @@ public class ArrangeActivity extends Activity {
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
+                case MotionEvent.ACTION_POINTER_DOWN: {      // two fingers: zoom and scroll, never edit
+                    if (e.getPointerCount() != 2) return true;
+                    if (touched != null && dragged) synchronized (items) {
+                        touched.start = origStart; touched.offset = origOffset; touched.length = origLength;
+                    }
+                    touched = null;
+                    mode = TWO;
+                    dragged = true;
+                    dist0 = Math.max(dp(20), Math.abs(e.getX(0) - e.getX(1)));
+                    midX0 = (e.getX(0) + e.getX(1)) / 2;
+                    midY0 = (e.getY(0) + e.getY(1)) / 2;
+                    origPx = pxPerBeat;
+                    origScrollY = scrollY;
+                    anchorBeat = beatOf(midX0);
+                    return true;
+                }
                 case MotionEvent.ACTION_MOVE: {
-                    if (Math.abs(x - downX) > dp(8)) dragged = true;
+                    if (mode == TWO) {
+                        if (e.getPointerCount() < 2) return true;
+                        float dist = Math.max(dp(20), Math.abs(e.getX(0) - e.getX(1)));
+                        float mx = (e.getX(0) + e.getX(1)) / 2, my = (e.getY(0) + e.getY(1)) / 2;
+                        pxPerBeat = Math.max(dp(6), Math.min(dp(240), origPx * dist / dist0));
+                        scrollBeats = Math.max(0, anchorBeat - (mx - labelW) / pxPerBeat);
+                        scrollY = Math.max(0, Math.min(maxScrollY(), origScrollY - (my - midY0)));
+                        invalidate();
+                        return true;
+                    }
+                    if (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8)) dragged = true;
                     if (!dragged) return true;
                     double d = (x - downX) / pxPerBeat;
                     synchronized (items) {
@@ -621,16 +670,18 @@ public class ArrangeActivity extends Activity {
                             touched.length = Math.max(snap, ne - origStart);
                         }
                     }
-                    if (mode == PAN) scrollBeats = Math.max(0, origScroll - d);
+                    if (mode == PAN || mode == RULER) scrollBeats = Math.max(0, origScroll - d);
+                    if (mode == PAN) scrollY = Math.max(0, Math.min(maxScrollY(), origScrollY - (y - downY)));
                     invalidate();
                     return true;
                 }
                 case MotionEvent.ACTION_UP: {
+                    if (mode == TWO) { mode = NONE; return true; }
                     if (!dragged) {
                         if (mode == RULER) { playFrom = Math.max(0, snapTo(beatOf(x))); if (!playing) playBeat = playFrom; }
                         else selected = (touched != null && mode == MOVE && selected != touched) ? touched
                                 : (mode == LEFT || mode == RIGHT) ? selected : null;
-                    } else if (touched != null) {
+                    } else if (touched != null && mode != PAN && mode != RULER) {
                         selected = touched;
                     }
                     mode = NONE;

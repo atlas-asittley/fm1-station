@@ -101,6 +101,8 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
    selected clip's ends to shorten/lengthen it, snapped (longer than the recording repeats it); Play from the top
    or from a tapped point on the ruler. Arrangement saved per tune in app storage (JSON). Expect to iterate by feel.
    Synth tracks are named by their sound (SLOOP TRACK + NAMES), e.g. "Track 1 · E.PIANO".
+   0.13 (owner: "looking pretty damn good"): lanes scroll up/down; two fingers pinch-zoom + scroll anywhere (one
+   finger on full lanes grabbed clips); one finger on the bar ruler scrolls sideways, on the names column scrolls both.
 6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
