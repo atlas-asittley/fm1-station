@@ -58,6 +58,7 @@ public class ArrangeActivity extends Activity {
         String name;          // e.g. "Drums", "Track 1 · E.PIANO"
         float[] l, r;         // samples
         double beats;         // its loop length
+        boolean muted;
     }
 
     /** One placement of a clip on its lane. */
@@ -286,6 +287,9 @@ public class ArrangeActivity extends Activity {
                 }
             }
             if (o.has("snap")) snap = o.getDouble("snap");
+            JSONArray mu = o.optJSONArray("muted");
+            if (mu != null) for (int i = 0; i < mu.length(); i++)
+                for (Source s : sources) if (s.name.equals(mu.optString(i))) s.muted = true;
             ui.post(() -> snapBtn.setText("Snap: " + snapName()));
             return true;
         } catch (Exception e) {
@@ -303,6 +307,9 @@ public class ArrangeActivity extends Activity {
             JSONArray ln = new JSONArray();
             for (Source s : sources) ln.put(s.name);
             o.put("lanes", ln);
+            JSONArray mu = new JSONArray();
+            for (Source s : sources) if (s.muted) mu.put(s.name);
+            o.put("muted", mu);
             JSONArray a = new JSONArray();
             for (Item x : items) {
                 JSONObject j = new JSONObject();
@@ -416,6 +423,7 @@ public class ArrangeActivity extends Activity {
         synchronized (items) { snapshot.clear(); snapshot.addAll(items); }
         for (Item x : snapshot) {
             Source s = sources.get(x.lane);
+            if (s.muted) continue;
             long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
             if (s1 <= frame || s0 >= frame + n) continue;
             long off = Math.round(x.offset * fpb);
@@ -440,6 +448,7 @@ public class ArrangeActivity extends Activity {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
                 .setBufferSizeInBytes(Math.max(min, block * ch * 4 * 4))
                 .setTransferMode(AudioTrack.MODE_STREAM).build();
+        VocalTake.route(this, at);
         at.play();
         double fpb = framesPerBeat();
         long frame = Math.round(fromBeat * fpb);
@@ -693,7 +702,7 @@ public class ArrangeActivity extends Activity {
             // clips
             for (Item x : items) {
                 Source s = sources.get(x.lane);
-                int col = LANE_COLORS[x.lane % LANE_COLORS.length];
+                int col = s.muted ? 0xFF555A66 : LANE_COLORS[x.lane % LANE_COLORS.length];
                 float top = yOf(x.lane) + dp(5), bot = top + laneH - dp(10);
                 float l = Math.max(labelW, xOf(x.start)), r = xOf(x.start + x.length);
                 if (r <= labelW || l >= w) continue;
@@ -736,8 +745,20 @@ public class ArrangeActivity extends Activity {
             p.setTextSize(dp(13));
             for (int i = 0; i < sources.size(); i++) {
                 float y = yOf(i);
-                p.setColor(LANE_COLORS[i % LANE_COLORS.length]);
+                boolean muted = sources.get(i).muted;
+                p.setColor(muted ? 0xFF555A66 : LANE_COLORS[i % LANE_COLORS.length]);
                 String[] parts = sources.get(i).name.split(" · ", 2);
+                if (muted) {
+                    p.setColor(0xFF555A66);
+                    c.drawText(parts[0], dp(6), y + laneH / 2 - dp(2), p);
+                    p.setColor(0xFFE5484D);
+                    p.setTextSize(dp(11));
+                    p.setTypeface(Typeface.DEFAULT_BOLD);
+                    c.drawText("MUTED", dp(6), y + laneH / 2 + dp(14), p);
+                    p.setTypeface(Typeface.DEFAULT);
+                    p.setTextSize(dp(13));
+                    continue;
+                }
                 c.drawText(parts[0], dp(6), y + laneH / 2 - (parts.length > 1 ? dp(2) : -dp(5)), p);
                 if (parts.length > 1) {
                     p.setColor(DIM);
@@ -852,6 +873,13 @@ public class ArrangeActivity extends Activity {
                 }
                 case MotionEvent.ACTION_UP: {
                     if (mode == TWO) { mode = NONE; return true; }
+                    if (!dragged && mode == PAN && downX < labelW && downY > rulerH) {   // tap a name: mute / unmute
+                        int lane = laneAt(downY);
+                        if (lane >= 0 && lane < sources.size()) sources.get(lane).muted = !sources.get(lane).muted;
+                        mode = NONE;
+                        changed();
+                        return true;
+                    }
                     if (!dragged) {
                         if (mode == RULER) { playFrom = Math.max(0, snapTo(beatOf(x))); if (!playing) playBeat = playFrom; }
                         else selected = (touched != null && mode == MOVE && selected != touched) ? touched

@@ -110,6 +110,9 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
    headphones correction measured by a clap-along check (12 clicks at 75 BPM, median of the last 8; remembered per
    output device). One bar of count-in clicks. Each take is a new "Vocal N" lane, placed off-grid; Snap: off for
    nudging by hand. Sim: check measures 40-360 ms delays to the ms.
+   Owner 2026-12-20: "worked like a charm". 0.16: tap a lane name = mute/unmute (saved; muted lanes are silent in
+   playback AND while singing); playback is routed explicitly to the headphones, skipping the FM-1 as an output, so
+   the FM-1 can stay plugged in (routing untested with it plugged).
 7. **Effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 

@@ -45,20 +45,53 @@ final class VocalTake {
 
     // ---- per-headphones correction --------------------------------------------------------------------
 
-    /** The output in use, as a key for its remembered correction: e.g. "bt:Pixel Buds Pro" or "speaker". */
-    static String outputKey(Context ctx) {
+    /**
+     * The headphones to play to: Bluetooth first, then wired or USB headphones, else the phone's speaker (null).
+     * A plugged-in synth (the FM-1 shows up as a USB audio device) is never taken for headphones, and the song is
+     * sent to the chosen device explicitly, so the FM-1 can stay plugged in.
+     */
+    static AudioDeviceInfo output(Context ctx) {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-        String best = "speaker";
+        java.util.Set<String> synths = new java.util.HashSet<>();
+        android.hardware.usb.UsbManager um = (android.hardware.usb.UsbManager) ctx.getSystemService(Context.USB_SERVICE);
+        if (um != null) for (android.hardware.usb.UsbDevice u : um.getDeviceList().values()) {
+            if (u.getVendorId() == 0x1209 && u.getProductName() != null) synths.add(u.getProductName().trim());
+        }
+        AudioDeviceInfo best = null;
         int rank = 0;
         for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             int t = d.getType(), r = 0;
-            String kind = null;
-            if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 /* BLE_HEADSET */ || t == 27 /* BLE_SPEAKER */) { r = 3; kind = "bt"; }
-            else if (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE) { r = 2; kind = "usb"; }
-            else if (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET) { r = 2; kind = "wired"; }
-            if (r > rank) { rank = r; best = kind + ":" + d.getProductName(); }
+            if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 /* BLE_HEADSET */ || t == 27 /* BLE_SPEAKER */) r = 3;
+            else if (t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_WIRED_HEADSET) r = 2;
+            else if (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE) {
+                String n = d.getProductName() == null ? "" : d.getProductName().toString().trim();
+                if (synths.contains(n) || n.toUpperCase(java.util.Locale.US).contains("FM-1") || n.toUpperCase(java.util.Locale.US).contains("FELUCCA")) continue;
+                r = 2;
+            }
+            if (r > rank) { rank = r; best = d; }
         }
         return best;
+    }
+
+    /** The output in use, as a key for its remembered correction: e.g. "bt:Pixel Buds Pro" or "speaker". */
+    static String outputKey(Context ctx) {
+        AudioDeviceInfo d = output(ctx);
+        if (d == null) return "speaker";
+        int t = d.getType();
+        String kind = (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == 26 || t == 27) ? "bt"
+                : (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE) ? "usb" : "wired";
+        return kind + ":" + d.getProductName();
+    }
+
+    /** Sends a player to the chosen headphones (or the speaker), whatever else is plugged in. */
+    static void route(Context ctx, AudioTrack at) {
+        AudioDeviceInfo d = output(ctx);
+        if (d == null) {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            for (AudioDeviceInfo x : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+                if (x.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { d = x; break; }
+        }
+        if (d != null) at.setPreferredDevice(d);
     }
 
     static String outputName(String key) {
@@ -100,6 +133,7 @@ final class VocalTake {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
                     .setBufferSizeInBytes(Math.max(min, block * 2 * 4 * 4))
                     .setTransferMode(AudioTrack.MODE_STREAM).build();
+            route(ctx, at);
             int rmin = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             ar = new AudioRecord.Builder()
                     .setAudioSource(MediaRecorder.AudioSource.MIC)

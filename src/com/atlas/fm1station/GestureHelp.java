@@ -60,7 +60,7 @@ final class GestureHelp {
         add(a, list, SCROLL, "Two fingers, drag", "Scroll anywhere: left, right, up, down.");
         add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out.");
         add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways.");
-        add(a, list, NAMES, "Track names", "Drag: scroll up and down.");
+        add(a, list, NAMES, "Track names", "Tap: mute or unmute that lane. Drag: scroll up and down.");
         add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
         add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it.");
         add(a, list, TRIM, "Tap a clip, then drag an end", "Shorter, or longer: past its end it repeats.");
@@ -108,6 +108,7 @@ final class GestureHelp {
     /** A tiny lanes picture with fingers acting on it, looping every few seconds. */
     static final class Demo extends View {
         private final int type;
+        private int mutedLane = -1;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float den;
         private static final int[] COL = {0xFFF2A541, 0xFF5BC0EB, 0xFF9BC53D};
@@ -140,6 +141,7 @@ final class GestureHelp {
             float[][] clips = {{0, 0, 4}, {1, 4, 4}, {2, 0, 8}};   // lane, start beat, length
             float f1x = -1, f1y = -1, f2x = -1, f2y = -1;
             boolean press1 = false;
+            mutedLane = -1;
 
             switch (type) {
                 case SCROLL: {
@@ -199,10 +201,16 @@ final class GestureHelp {
                     break;
                 }
                 case NAMES: {
-                    float k = t < 0.5f ? seg(t, 0.1f, 0.45f) : 1 - seg(t, 0.55f, 0.9f);
-                    scrollY = k * laneH;
-                    f1x = labelW * 0.5f; f1y = h * 0.7f - k * laneH;
-                    press1 = true;
+                    if (t < 0.45f) {                        // tap a name: that lane goes grey
+                        f1x = labelW * 0.5f; f1y = ruler + laneH * 1.5f;
+                        press1 = t > 0.12f && t < 0.2f;
+                        mutedLane = t > 0.2f ? 1 : -1;
+                    } else {                                // drag the names: scroll
+                        float k = t < 0.72f ? seg(t, 0.5f, 0.7f) : 1 - seg(t, 0.75f, 0.95f);
+                        scrollY = k * laneH;
+                        f1x = labelW * 0.5f; f1y = h * 0.75f - k * laneH;
+                        press1 = true;
+                    }
                     break;
                 }
             }
@@ -233,7 +241,7 @@ final class GestureHelp {
             for (int i = 0; i < 4; i++) {
                 float y = ruler + i * laneH - scrollY;
                 if (y + laneH < ruler) continue;
-                p.setColor(COL[i % 3]);
+                p.setColor(i == mutedLane ? 0xFFE5484D : COL[i % 3]);
                 c.drawRoundRect(new RectF(dp(6), Math.max(ruler, y + laneH * 0.3f), labelW - dp(6), y + laneH * 0.7f), dp(3), dp(3), p);
             }
             // ruler
@@ -270,7 +278,7 @@ final class GestureHelp {
                               int lane, float st, float ln, boolean sel, float alpha) {
             float top = ruler + lane * laneH - sy + dp(3), bot = top + laneH - dp(6);
             float l = labelW + st * beat - sx, r = labelW + (st + ln) * beat - sx;
-            int col = COL[lane % 3];
+            int col = lane == mutedLane ? 0xFF555A66 : COL[lane % 3];
             int a = (int) ((sel ? 0xEE : 0x99) * alpha);
             p.setColor((col & 0x00FFFFFF) | (a << 24));
             c.drawRoundRect(new RectF(l + dp(1), top, r - dp(1), bot), dp(4), dp(4), p);
