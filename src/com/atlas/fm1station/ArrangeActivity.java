@@ -85,6 +85,15 @@ public class ArrangeActivity extends Activity {
     private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn;
     private FM1Import importer;
     private Button loopBtn;
+    private LinearLayout transportRow;
+
+    private View scrollRow(LinearLayout row) {
+        android.widget.HorizontalScrollView h = new android.widget.HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        h.addView(row);
+        h.setPadding(0, dp(6), 0, 0);
+        return h;
+    }
     private volatile boolean looping;
 
     /** What Loop repeats: the selected clips' span if any are selected, else the whole song. {start, end} in beats. */
@@ -134,7 +143,10 @@ public class ArrangeActivity extends Activity {
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         playBtn = button("▶ Play", ACCENT, Color.BLACK);
         playBtn.setOnClickListener(v -> { if (playing) stop(); else play(); });
-        top.addView(playBtn, btnLp());
+        // second row: playing and recording; it scrolls sideways if a narrow screen can't fit it
+        LinearLayout transport = new LinearLayout(this);
+        transport.setGravity(Gravity.CENTER_VERTICAL);
+        transport.addView(playBtn, btnLp());
         loopBtn = button("↻ Loop: off", BTN, TEXT);
         loopBtn.setOnClickListener(v -> {
             looping = !looping;
@@ -143,10 +155,10 @@ public class ArrangeActivity extends Activity {
             loopBtn.setTextColor(looping ? Color.BLACK : TEXT);
             lanes.invalidate();
         });
-        top.addView(loopBtn, btnLp());
+        transport.addView(loopBtn, btnLp());
         snapBtn = button("Snap: beat", BTN, TEXT);
         snapBtn.setOnClickListener(v -> cycleSnap());
-        top.addView(snapBtn, btnLp());
+        transport.addView(snapBtn, btnLp());
         fm1Btn = button("FM-1 ▾", BTN, TEXT);
         fm1Btn.setOnClickListener(v -> fm1Menu());
         top.addView(fm1Btn, btnLp());
@@ -158,6 +170,8 @@ public class ArrangeActivity extends Activity {
         hl.width = dp(48);
         top.addView(help, hl);
         root.addView(top);
+        transportRow = transport;
+        root.addView(scrollRow(transport));
         android.content.SharedPreferences pr = getSharedPreferences("arrange", MODE_PRIVATE);
         if (!pr.getBoolean("helpSeen", false)) {          // the first time, show how it works
             pr.edit().putBoolean("helpSeen", true).apply();
@@ -189,18 +203,18 @@ public class ArrangeActivity extends Activity {
         copyBtn.setOnClickListener(v -> copySelected());
         delBtn = button("Delete", BTN, TEXT);
         delBtn.setOnClickListener(v -> deleteSelected());
-        Button addBtn = button("Back to start", BTN, TEXT);
+        Button addBtn = button("⏮ Start", BTN, TEXT);
         addBtn.setOnClickListener(v -> { playFrom = 0; playBeat = 0; lanes.scrollBeats = 0; lanes.invalidate(); });
         allBtn = button("Select all", BTN, TEXT);
         allBtn.setOnClickListener(v -> toggleSelectAll());
         bottom.addView(allBtn, btnLp());
         bottom.addView(copyBtn, btnLp());
         bottom.addView(delBtn, btnLp());
-        bottom.addView(addBtn, btnLp());
+        transportRow.addView(addBtn, btnLp());
         singBtn = button("🎤 Sing", 0xFFE5484D, TEXT);
         singBtn.setOnClickListener(v -> { if (take != null && take.isRunning()) take.stop(); else askSing(); });
-        bottom.addView(singBtn, btnLp());
-        root.addView(bottom);
+        transportRow.addView(singBtn, 2, btnLp());   // right after Play and Loop
+        root.addView(scrollRow(bottom));
         setContentView(root);
         updateButtons();
 
