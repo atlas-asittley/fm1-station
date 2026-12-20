@@ -15,6 +15,17 @@ final class Clips {
         double bpm;
         int bars;
         long startFrame, frames;
+        double framesPerTick;
+        boolean measured;
+        long shiftFrames;
+
+        /** Moves the cut by d frames, keeping whole bars inside the take. */
+        void shift(long d, long totalFrames) {
+            startFrame = Math.max(0, startFrame + d);
+            double bar = 96 * framesPerTick;
+            while (bars > 1 && startFrame + Math.round(bars * bar) > totalFrames) bars--;
+            frames = Math.min(Math.round(bars * bar), totalFrames - startFrame);
+        }
     }
 
     private Clips() {}
@@ -44,9 +55,73 @@ final class Clips {
         Cut c = new Cut();
         c.bpm = 60.0 * rate / (24 * b);
         c.bars = bars;
+        c.framesPerTick = b;
         c.startFrame = Math.max(0, Math.round(start));
         c.frames = Math.min(Math.round(bars * bar), totalFrames - c.startFrame);
         return c;
+    }
+
+    /**
+     * Measures how far the sound sits from the clock (the MIDI and audio paths have different delays) and moves the
+     * cut by that much: an onset curve of the take (rises in energy, 0.25 ms hops) is scored on the 16th-note grid the
+     * clock gives, for shifts of -50..+50 ms; the best-scoring shift is where the hits really are. Returns the
+     * shift in frames, or 0 when the take has no clear hits (cut.measured stays false).
+     */
+    static long align(File wav, Cut c, int rate) throws IOException {
+        int hop = Math.max(1, rate / 4000);                     // 0.25 ms
+        float[] env;
+        try (RandomAccessFile in = new RandomAccessFile(wav, "r")) {
+            byte[] h = new byte[44];
+            in.readFully(h);
+            int ch = (h[22] & 0xFF) | ((h[23] & 0xFF) << 8);
+            int bps = ((h[34] & 0xFF) | ((h[35] & 0xFF) << 8)) / 8;
+            int block = ch * bps;
+            long total = (in.length() - 44) / block;
+            int n = (int) (total / hop);
+            env = new float[n];
+            byte[] buf = new byte[hop * block];
+            for (int i = 0; i < n; i++) {
+                in.readFully(buf);
+                double e = 0;
+                for (int f = 0; f < hop; f++) {
+                    for (int k = 0; k < ch; k++) {
+                        int p = f * block + k * bps + bps - 2;          // top 16 bits of the sample
+                        int v = (buf[p] & 0xFF) | (buf[p + 1] << 8);
+                        e += (double) v * v;
+                    }
+                }
+                env[i] = (float) Math.log10(1e-9 + e / (hop * ch));
+            }
+        }
+        float[] onset = new float[env.length];
+        for (int i = 1; i < env.length; i++) onset[i] = Math.max(0, env[i] - env[i - 1]);
+        double sixteenth = c.framesPerTick * 6;
+        int maxShift = rate / 20;                               // 50 ms
+        double best = -1, second = -1;
+        long bestShift = 0;
+        double avg = 0;
+        int grid = 0;
+        for (int d = -maxShift; d <= maxShift; d += Math.max(1, rate / 4000)) {   // 0.25 ms steps
+            double score = 0;
+            int cnt = 0;
+            for (double pos = c.startFrame + d; pos < c.startFrame + c.frames; pos += sixteenth) {
+                int i = (int) Math.floor(pos / hop);
+                if (i < 1 || i + 1 >= onset.length) continue;
+                score += Math.max(onset[i], Math.max(onset[i - 1], onset[i + 1]));
+                cnt++;
+            }
+            if (cnt == 0) continue;
+            score /= cnt;
+            avg += score;
+            grid++;
+            if (score > best) { second = best; best = score; bestShift = d; }
+        }
+        if (grid == 0) return 0;
+        avg /= grid;
+        if (best < avg * 2) return 0;                            // no clear hits on the grid: don't guess
+        c.measured = true;
+        c.shiftFrames = bestShift;
+        return bestShift;
     }
 
     /** Writes frames [start, start + frames) of a 44-byte-header PCM WAV to a new WAV. */

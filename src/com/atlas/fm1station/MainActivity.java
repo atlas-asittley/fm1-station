@@ -566,14 +566,22 @@ public class MainActivity extends Activity {
                     if (frames > 0) {
                         Clips.Cut cut = Clips.plan(t, rate, frames);
                         if (cut != null) {
+                            long d = Clips.align(wav, cut, rate);
+                            if (cut.measured) {
+                                prefs().edit().putLong("shift", d).apply();
+                            } else {
+                                d = prefs().getLong("shift", 0);       // the last measured delay
+                            }
+                            cut.shift(d, frames);
                             File clip = new File(getCacheDir(), "clip.wav");
                             Clips.write(wav, clip, cut);
                             String clipName = name + String.format(Locale.US, " · %d BPM · %d bar%s",
                                     Math.round(cut.bpm), cut.bars, cut.bars == 1 ? "" : "s");
                             Store.saveRecording(MainActivity.this, clipName, clip);
                             clip.delete();
-                            say(String.format(Locale.US, "Saved a clip cut to %d bar%s at %.2f BPM. Tap Loop to check the cut.",
-                                    cut.bars, cut.bars == 1 ? "" : "s", cut.bpm));
+                            say(String.format(Locale.US, "Saved a clip cut to %d bar%s at %.2f BPM. Timing correction %+.1f ms (%s). Tap Loop to check the cut.",
+                                    cut.bars, cut.bars == 1 ? "" : "s", cut.bpm, d * 1000.0 / rate,
+                                    cut.measured ? "measured from this take" : "from the last take with clear hits"));
                         } else {
                             Store.saveRecording(MainActivity.this, name, wav);
                             say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate));
@@ -712,6 +720,8 @@ public class MainActivity extends Activity {
             catch (Exception e) { say("Couldn't update: " + msg(e)); }
         });
     }
+
+    private android.content.SharedPreferences prefs() { return getSharedPreferences("fm1", MODE_PRIVATE); }
 
     private static String msg(Exception e) { return e.getMessage() == null ? e.toString() : e.getMessage(); }
 }

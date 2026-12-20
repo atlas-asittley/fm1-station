@@ -47,7 +47,7 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.5)
+## How it is built now (0.6)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -60,7 +60,7 @@ No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Pla
 | `addons/sloop/SloopAddon.java` | SLOOP: detect (INFO), songs, settings check/fix (SYNC = INT, CLOCK = OUT via DESC labels + GET/SET) |
 | `addons/sloop/SloopLink.java` | SLOOP editor protocol (SysEx over Android MIDI): one request, one reply |
 | `addons/sloop/SloopBackup.java` | SLOOP full backup / restore, in the SLOOP editor's own JSON format |
-| `Clips.java` | Cuts a take to whole bars: least-squares fit of clock ticks; beat 1 = first tick received after START; 4/4 |
+| `Clips.java` | Cuts a take to whole bars: least-squares fit of clock ticks; beat 1 = first tick received after START; 4/4. `align` measures the MIDI-vs-audio delay from the take's own hits (onset curve scored on the 16th grid, ±50 ms, 0.25 ms steps; synthetic tests within 0.25 ms) and shifts the cut; the last measured delay is reused for takes without clear hits |
 | `LoopPlayer.java` | Gapless, sample-exact looping of a WAV (to hear whether a cut is clean) |
 | `Store.java` | Saving and listing files in the phone's Download and Music folders |
 | `Updater.java` | Checks the latest GitHub release and installs it with PackageInstaller |
@@ -70,8 +70,8 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 
 ## Next
 
-1. **Confirm the cut on hardware** (Loop button): if the seam stumbles, measure the constant offset between the
-   MIDI and audio paths and correct cut points by it (simulation: tempo exact; start = average MIDI latency).
+1. **Confirm the cut on hardware** (Loop button). 0.5's cut stumbled on a 1-bar pattern recorded twice (length
+   right, so the start was off: the MIDI-vs-audio delay). 0.6 measures and corrects that delay automatically.
 2. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
 3. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
 4. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
