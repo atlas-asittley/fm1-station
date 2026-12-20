@@ -61,6 +61,7 @@ public class ArrangeActivity extends Activity {
         boolean muted, solo;
         volatile double gainDb;   // the lane's volume, 0 = as recorded
         LaneFx fx;                // its effects (made when first set)
+        String label;             // a name the user gave it, or null
     }
 
     /** One placement of a clip on its lane. */
@@ -360,6 +361,8 @@ public class ArrangeActivity extends Activity {
                 }
             }
             if (o.has("snap")) snap = o.getDouble("snap");
+            JSONObject labels = o.optJSONObject("labels");
+            if (labels != null) for (Source x : sources) if (labels.has(x.name)) x.label = labels.optString(x.name, null);
             JSONObject fxs = o.optJSONObject("fx");
             if (fxs != null) for (Source x : sources) {
                 JSONObject fj = fxs.optJSONObject(x.name);
@@ -410,6 +413,9 @@ public class ArrangeActivity extends Activity {
                 fxs.put(x.name, f);
             }
             o.put("fx", fxs);
+            JSONObject labels = new JSONObject();
+            for (Source x : sources) if (x.label != null) labels.put(x.name, x.label);
+            o.put("labels", labels);
             JSONArray a = new JSONArray();
             for (Item x : items) {
                 JSONObject j = new JSONObject();
@@ -664,7 +670,10 @@ public class ArrangeActivity extends Activity {
 
     private static final double MIN_DB = -30, MAX_DB = 12;
 
-    private void showMixer() {
+    private void showMixer() { showMixer(-1); }
+
+    /** The mixer: every lane, or just one (from a track's menu). */
+    private void showMixer(int only) {
         if (sources.isEmpty()) return;
         android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar);
         LinearLayout list = new LinearLayout(this);
@@ -674,7 +683,7 @@ public class ArrangeActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = new TextView(this);
-        t.setText("Mix");
+        t.setText(only >= 0 ? "Volume & effects" : "Mix");
         t.setTextColor(ACCENT);
         t.setTextSize(20);
         t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -693,6 +702,7 @@ public class ArrangeActivity extends Activity {
         hint.setPadding(0, dp(6), 0, dp(6));
         list.addView(hint);
         for (int i = 0; i < sources.size(); i++) {
+            if (only >= 0 && i != only) continue;
             final Source s = sources.get(i);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
@@ -700,7 +710,7 @@ public class ArrangeActivity extends Activity {
             row.setBackground(roundBg(0xFF1C1F26));
             LinearLayout line = new LinearLayout(this);
             TextView name = new TextView(this);
-            name.setText(s.name + (s.muted ? "  (muted)" : ""));
+            name.setText((s.label != null ? s.label + "  ·  " + s.name : s.name) + (s.muted ? "  (muted)" : ""));
             name.setTextColor(LANE_COLORS[i % LANE_COLORS.length]);
             name.setTextSize(15);
             name.setTypeface(Typeface.DEFAULT_BOLD);
@@ -767,6 +777,65 @@ public class ArrangeActivity extends Activity {
     }
 
     private static String fxText(String label, double v) { return label + (v <= 0 ? "  off" : "  " + Math.round(v * 100)); }
+
+    // ---- a track's menu: tap its name ------------------------------------------------------------------
+
+    private void trackMenu(int lane, float rawX, float rawY) {
+        Source s = sources.get(lane);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(6), dp(6), dp(6), dp(6));
+        box.setBackground(roundBg(0xFF262A35));
+        android.widget.PopupWindow pw = new android.widget.PopupWindow(box, dp(230), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pw.setOutsideTouchable(true);                       // tap anywhere else to close it
+        pw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        pw.setElevation(dp(8));
+        TextView head = new TextView(this);
+        head.setText(s.label != null ? s.label : s.name);
+        head.setTextColor(LANE_COLORS[lane % LANE_COLORS.length]);
+        head.setTextSize(15);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setPadding(dp(10), dp(6), dp(10), dp(6));
+        box.addView(head);
+        box.addView(menuItem(s.muted ? "🔊  Unmute" : "🔇  Mute", () -> { s.muted = !s.muted; changed(); }, pw));
+        box.addView(menuItem(s.solo ? "◎  Unsolo" : "◉  Solo (only soloed tracks play)", () -> { s.solo = !s.solo; changed(); }, pw));
+        box.addView(menuItem("🎚  Volume & effects", () -> showMixer(lane), pw));
+        box.addView(menuItem("✎  Rename", () -> renameTrack(s), pw));
+        box.measure(View.MeasureSpec.makeMeasureSpec(dp(230), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
+        int hgt = box.getMeasuredHeight();
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int y = (int) Math.min(rawY, screenH - hgt - dp(16));
+        pw.showAtLocation(lanes, Gravity.NO_GRAVITY, (int) rawX + dp(8), Math.max(dp(16), y));
+    }
+
+    private View menuItem(String text, Runnable r, android.widget.PopupWindow pw) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(TEXT);
+        t.setTextSize(16);
+        t.setPadding(dp(10), dp(12), dp(10), dp(12));
+        t.setBackground(roundBg(0x00000000));
+        t.setOnClickListener(v -> { pw.dismiss(); r.run(); });
+        return t;
+    }
+
+    private void renameTrack(Source s) {
+        android.widget.EditText in = new android.widget.EditText(this);
+        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        in.setText(s.label != null ? s.label : "");
+        in.setHint(s.name.split(" · ", 2)[0]);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Name this track")
+                .setMessage("Its recording stays the same; this is just what the lane is called. Leave it empty for the original name.")
+                .setView(in)
+                .setPositiveButton("OK", (d, w) -> {
+                    String v = in.getText().toString().trim();
+                    s.label = v.isEmpty() ? null : v;
+                    changed();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
 
     private static String dbText(double db) {
         if (db <= -100) return "silent";
@@ -1150,45 +1219,35 @@ public class ArrangeActivity extends Activity {
             p.setTextSize(dp(13));
             for (int i = 0; i < sources.size(); i++) {
                 float y = yOf(i);
-                boolean muted = sources.get(i).muted;
-                if (sources.get(i).solo) {
-                    String[] pp = sources.get(i).name.split(" · ", 2);
-                    p.setColor(LANE_COLORS[i % LANE_COLORS.length]);
-                    c.drawText(pp[0], dp(6), y + laneH / 2 - dp(2), p);
+                Source src = sources.get(i);
+                boolean quiet = src.muted || (anySolo && !src.solo);       // not heard: the whole lane greys out
+                String[] parts = src.name.split(" · ", 2);
+                String top = src.label != null ? src.label : parts[0];
+                String sub = src.label != null ? src.name : (parts.length > 1 ? parts[1] : null);
+                float iconW = (src.muted || src.solo) ? dp(18) : 0;
+                p.setColor(quiet ? 0xFF555A66 : LANE_COLORS[i % LANE_COLORS.length]);
+                p.setTextSize(dp(13));
+                String t1 = top;
+                while (t1.length() > 1 && p.measureText(t1) > labelW - dp(10) - iconW) t1 = t1.substring(0, t1.length() - 1);
+                c.drawText(t1, dp(6), y + laneH / 2 - (sub != null ? dp(2) : -dp(5)), p);
+                if (sub != null) {
+                    p.setColor(quiet ? 0xFF444955 : DIM);
+                    p.setTextSize(dp(11));
+                    String t2 = sub;
+                    while (t2.length() > 1 && p.measureText(t2) > labelW - dp(10)) t2 = t2.substring(0, t2.length() - 1);
+                    c.drawText(t2, dp(6), y + laneH / 2 + dp(14), p);
+                    p.setTextSize(dp(13));
+                }
+                float ix = labelW - dp(16), iy = y + dp(12);
+                if (src.muted) drawMutedIcon(c, ix, iy);
+                else if (src.solo) {
                     p.setColor(0xFFF2D541);
-                    p.setTextSize(dp(11));
+                    c.drawCircle(ix, iy, dp(7), p);
+                    p.setColor(Color.BLACK);
+                    p.setTextSize(dp(10));
                     p.setTypeface(Typeface.DEFAULT_BOLD);
-                    c.drawText("SOLO", dp(6), y + laneH / 2 + dp(14), p);
+                    c.drawText("S", ix - p.measureText("S") / 2, iy + dp(4), p);
                     p.setTypeface(Typeface.DEFAULT);
-                    p.setTextSize(dp(13));
-                    continue;
-                }
-                if (anySolo && !muted) {
-                    String[] pp = sources.get(i).name.split(" · ", 2);
-                    p.setColor(0xFF555A66);
-                    c.drawText(pp[0], dp(6), y + laneH / 2 + dp(5), p);
-                    continue;
-                }
-                p.setColor(muted ? 0xFF555A66 : LANE_COLORS[i % LANE_COLORS.length]);
-                String[] parts = sources.get(i).name.split(" · ", 2);
-                if (muted) {
-                    p.setColor(0xFF555A66);
-                    c.drawText(parts[0], dp(6), y + laneH / 2 - dp(2), p);
-                    p.setColor(0xFFE5484D);
-                    p.setTextSize(dp(11));
-                    p.setTypeface(Typeface.DEFAULT_BOLD);
-                    c.drawText("MUTED", dp(6), y + laneH / 2 + dp(14), p);
-                    p.setTypeface(Typeface.DEFAULT);
-                    p.setTextSize(dp(13));
-                    continue;
-                }
-                c.drawText(parts[0], dp(6), y + laneH / 2 - (parts.length > 1 ? dp(2) : -dp(5)), p);
-                if (parts.length > 1) {
-                    p.setColor(DIM);
-                    p.setTextSize(dp(11));
-                    String sub = parts[1];
-                    while (sub.length() > 1 && p.measureText(sub) > labelW - dp(10)) sub = sub.substring(0, sub.length() - 1);
-                    c.drawText(sub, dp(6), y + laneH / 2 + dp(14), p);
                     p.setTextSize(dp(13));
                 }
             }
@@ -1223,6 +1282,18 @@ public class ArrangeActivity extends Activity {
                 p.setStrokeWidth(dp(2));
                 c.drawLine(px, 0, px, h, p);
             }
+        }
+
+        /** A small speaker with a line through it. */
+        private void drawMutedIcon(Canvas c, float cx, float cy) {
+            p.setColor(0xFFE5484D);
+            p.setStyle(Paint.Style.FILL);
+            android.graphics.Path sp = new android.graphics.Path();
+            sp.moveTo(cx - dp(7), cy - dp(3)); sp.lineTo(cx - dp(4), cy - dp(3)); sp.lineTo(cx, cy - dp(7));
+            sp.lineTo(cx, cy + dp(7)); sp.lineTo(cx - dp(4), cy + dp(3)); sp.lineTo(cx - dp(7), cy + dp(3)); sp.close();
+            c.drawPath(sp, p);
+            p.setStrokeWidth(dp(2));
+            c.drawLine(cx - dp(8), cy + dp(7), cx + dp(7), cy - dp(7), p);
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -1318,11 +1389,10 @@ public class ArrangeActivity extends Activity {
                     removeCallbacks(longPress);
                     if (mode == TWO) { mode = NONE; return true; }
                     if (longFired) { mode = NONE; return true; }
-                    if (!dragged && mode == PAN && downX < labelW && downY > rulerH) {   // tap a name: mute / unmute
+                    if (!dragged && mode == PAN && downX < labelW && downY > rulerH) {   // tap a name: its menu
                         int lane = laneAt(downY);
-                        if (lane >= 0 && lane < sources.size()) sources.get(lane).muted = !sources.get(lane).muted;
                         mode = NONE;
-                        changed();
+                        if (lane >= 0 && lane < sources.size()) trackMenu(lane, e.getRawX(), e.getRawY());
                         return true;
                     }
                     if (!dragged) {

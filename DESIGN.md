@@ -50,6 +50,18 @@ on the FM-1, record those into the same tune, and place them where needed.
 - Track count: SLOOP has 4 tracks (NTRK 4: 3 synth + drums; drums have 16 lanes/sounds). The owner mentioned "16
   tracks" (2026-12-20); unclear what he saw. Imports and lanes don't assume 4 (lanes are unlimited).
 
+## Owner's brainstorm, 2026-12-20 (after 0.22) — the plan for effects and a neater screen
+
+- **Track menu** (BUILT 0.23): tap a lane name → small menu, closes on an outside tap: Mute, Solo, Volume & effects,
+  Rename. Muted/solo never hide the instrument's name: the lane greys out with a crossed-speaker icon (mute) or a
+  yellow "S" (solo). Renaming sets a display name; the recording and its file stay as they are.
+- **Effects screen per track** (NEXT): add effects as a chain in an order you choose (compression then reverb, or the
+  reverse), reorder them, and tap one to open its detailed settings. Wanted types: compressor (heavier, more
+  controls: threshold, ratio, attack, release, make-up), reverb (several kinds, mix/wet level, size, decay...),
+  distortion, delay, phaser, flanger, pitch correction. A small visual of the chain.
+- **Fewer buttons on the lanes screen** (LATER, design open): group the controls into a few categories, each opening
+  a menu. The owner hasn't settled what that looks like: propose options, don't decide alone.
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may
