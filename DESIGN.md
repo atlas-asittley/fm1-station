@@ -1,0 +1,82 @@
+# FM-1 Station — design
+
+The reference for what this app is for, how it is built, and the rules it keeps. Update it whenever one of those
+changes. (Status and history live in the git log and the releases; this file is the plan and the constraints.)
+
+## The goal
+
+A pocket studio: the **M-VAVE FM-1** is the instrument, an **Android phone** is the tape machine and mixing desk,
+connected by one USB-C cable. The aim is speed from idea to finished song:
+
+1. Make the parts on the FM-1 (its hardware, not a simulator: it is tactile and quicker).
+2. Bring them into the phone as **clips already cut to the bar**, one per FM-1 track.
+3. Arrange them on **track lanes** (a simple DAW): drop clips in, cut a 4-bar clip into halves or quarters, copy
+   pieces to other places, choose when each track plays. Everything snaps to bars and beats; no trimming by ear.
+4. Add **vocals and other recordings** from the phone's mic (or a USB mic), with **effects** (pitch correction,
+   reverb, distortion, …).
+5. Export a finished mix, and keep every part separate so a song can be pulled apart later (for example to play
+   it live). Songs can also go back to the FM-1 to keep editing there.
+
+Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
+
+## Constraints (do not break these)
+
+- **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may
+  only rely on standard things: **USB audio** (class-compliant UAC1) and **MIDI clock** (F8 / FA / FB / FC).
+  Anything firmware-specific goes in a **firmware add-on**:
+  - saving / restoring songs (every firmware has its own format and protocol);
+  - checking the FM-1 settings the app needs (for example clock out) and fixing them, or showing the steps by
+    hand when the firmware can't be set over USB.
+  Recording, clip cutting, lanes, vocals and effects must work with any firmware that sends USB audio and clock.
+- **Record raw, never through Android's audio path.** On Pixel phones Android's normal USB audio path records the
+  FM-1 with clicks and pops at any rate (isod89/sloop-fm1#99; confirmed on the owner's Pixel). The app claims the
+  USB audio streaming interface and reads isochronous packets itself (`jni/usbiso.c`). This means the app owns the
+  USB device while recording: Android's MIDI service can't share it, so MIDI during a take is read straight off
+  the USB-MIDI bulk endpoint too (`Recorder.startMidi`).
+- **Timing comes from the FM-1's MIDI clock**, stamped in audio frames, not from guessing at the audio. Clips are
+  cut from START and the clock's 24 ticks a beat (averaged over the take for a steady tempo).
+- **Separate tracks = one synced pass per soloed track** while a firmware only sends a stereo mix (SLOOP). A
+  firmware that sends several channels (melodee: 4) gives them in one pass.
+- **Files live in ordinary phone folders** so other apps see them: songs in `Download/FM1 Station/`, recordings in
+  `Music/FM1 Station/`.
+- **Licences.** The app is GPL-3.0-only because `SloopBackup.java` / `SloopLink.java` are ported from the SLOOP
+  editor (GPL-3.0-only). Keep every SLOOP-derived line inside the SLOOP add-on, so a closed or paid build stays
+  possible by re-implementing that add-on from the protocol description instead of from SLOOP's code (get proper
+  advice before selling). `jni/usbiso.c` and the descriptor parsing are from take-taker (MIT).
+- **Updates** come from this repo's GitHub releases (`publish.sh`); the app checks on open. Bump `versionCode`
+  and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
+- **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
+
+## How it is built now (0.4)
+
+No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
+
+| File | What it does |
+| --- | --- |
+| `MainActivity.java` | The screen: Songs card, Record card, update banner, messages |
+| `Recorder.java` | Raw USB audio capture to WAV; reads the MIDI clock during the take (`Timing`) |
+| `UsbAudio.java`, `UsbIso.java`, `jni/usbiso.c` | Find the FM-1's UAC1 stream; isochronous reads over usbfs |
+| `SloopLink.java` | SLOOP editor protocol (SysEx over Android MIDI): one request, one reply |
+| `SloopBackup.java` | SLOOP full backup / restore, in the SLOOP editor's own JSON format |
+| `Store.java` | Saving and listing files in the phone's Download and Music folders |
+| `Updater.java` | Checks the latest GitHub release and installs it with PackageInstaller |
+
+Proven on hardware (Pixel, SLOOP 2.8.5): song save and restore; clean recording; clock + START heard during a raw
+recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
+
+## Next
+
+1. **Firmware add-on structure**: move the SLOOP parts behind an interface (identify firmware, save/restore song,
+   check/fix settings).
+2. **Settings check on connect** (SLOOP: global `CLOCK` = OUT on GLO > MIDI 3, `SYNC` = INT; found by DESC label,
+   read and set with GET / SET scope 1).
+3. **Clips cut to the bar** from the clock: tempo averaged over the take, cut points from START.
+4. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
+5. **Lanes**: the arranger screen.
+6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
+   exists before writing one.
+
+## Open questions
+
+- Does the stock firmware send USB audio? (One report says yes; unverified.)
+- Clock timing precision: how close to the true tempo after averaging, and how to correct the cut points.
