@@ -55,7 +55,12 @@ on the FM-1, record those into the same tune, and place them where needed.
 - **Track menu** (BUILT 0.23): tap a lane name → small menu, closes on an outside tap: Mute, Solo, Volume & effects,
   Rename. Muted/solo never hide the instrument's name: the lane greys out with a crossed-speaker icon (mute) or a
   yellow "S" (solo). Renaming sets a display name; the recording and its file stay as they are.
-- **Effects screen per track** (NEXT): add effects as a chain in an order you choose (compression then reverb, or the
+- **Effects screen per track** (BUILT 0.24: `Effect.java`, `LaneFx.java` chain, `FxScreen.java`; track menu "Volume &
+  effects" or Mix → "Effects ▸". Compressor: threshold, ratio, attack, release, make-up, parallel mix + live squash
+  meter. Reverb: kinds Room/Hall/Plate/Cathedral/Small booth (presets of size/tone/pre-delay), mix, size, tone,
+  pre-delay, width. Delay: tempo-synced times, mix, repeats, tone, ping-pong. Distortion: warm/crunch/fuzz, drive,
+  tone, mix, output. Phaser, Flanger. 0.22's two sliders migrate into a chain. Pitch correction not built yet.)
+  The owner's spec: add effects as a chain in an order you choose (compression then reverb, or the
   reverse), reorder them, and tap one to open its detailed settings. Wanted types: compressor (heavier, more
   controls: threshold, ratio, attack, release, make-up), reverb (several kinds, mix/wet level, size, decay...),
   distortion, delay, phaser, flanger, pitch correction. A small visual of the chain.

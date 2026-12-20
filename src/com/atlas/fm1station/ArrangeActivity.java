@@ -363,13 +363,14 @@ public class ArrangeActivity extends Activity {
             if (o.has("snap")) snap = o.getDouble("snap");
             JSONObject labels = o.optJSONObject("labels");
             if (labels != null) for (Source x : sources) if (labels.has(x.name)) x.label = labels.optString(x.name, null);
-            JSONObject fxs = o.optJSONObject("fx");
-            if (fxs != null) for (Source x : sources) {
-                JSONObject fj = fxs.optJSONObject(x.name);
-                if (fj == null) continue;
-                x.fx = new LaneFx(rate);
-                x.fx.compress = fj.optDouble("compress", 0);
-                x.fx.reverb = fj.optDouble("reverb", 0);
+            JSONObject chains = o.optJSONObject("chains");
+            JSONObject fxs = o.optJSONObject("fx");                  // 0.22's two sliders, turned into a chain
+            for (Source x : sources) {
+                if (chains != null && chains.optJSONArray(x.name) != null) x.fx = LaneFx.fromJson(chains.optJSONArray(x.name), rate);
+                else if (fxs != null && fxs.optJSONObject(x.name) != null) {
+                    JSONObject fj = fxs.optJSONObject(x.name);
+                    x.fx = LaneFx.fromOld(fj.optDouble("compress", 0), fj.optDouble("reverb", 0), rate);
+                }
             }
             JSONObject gains = o.optJSONObject("gain");
             if (gains != null) for (Source x : sources) if (gains.has(x.name)) x.gainDb = gains.optDouble(x.name, 0);
@@ -405,14 +406,9 @@ public class ArrangeActivity extends Activity {
             JSONObject gains = new JSONObject();
             for (Source x : sources) if (x.gainDb != 0) gains.put(x.name, x.gainDb);
             o.put("gain", gains);
-            JSONObject fxs = new JSONObject();
-            for (Source x : sources) if (x.fx != null && (x.fx.compress > 0 || x.fx.reverb > 0)) {
-                JSONObject f = new JSONObject();
-                f.put("compress", x.fx.compress);
-                f.put("reverb", x.fx.reverb);
-                fxs.put(x.name, f);
-            }
-            o.put("fx", fxs);
+            JSONObject chains = new JSONObject();
+            for (Source x : sources) if (x.fx != null && !x.fx.isEmpty()) chains.put(x.name, x.fx.toJson());
+            o.put("chains", chains);
             JSONObject labels = new JSONObject();
             for (Source x : sources) if (x.label != null) labels.put(x.name, x.label);
             o.put("labels", labels);
@@ -578,7 +574,7 @@ public class ArrangeActivity extends Activity {
             }
             LaneFx fx = s.fx;
             if (!any && (fx == null || !fx.ringing())) continue;
-            if (fx != null) fx.process(laneBuf, n);
+            if (fx != null) fx.process(laneBuf, n, bpm);
             float g = (float) Math.pow(10, s.gainDb / 20);
             for (int i = 0; i < n * 2; i++) out[i] += laneBuf[i] * g;
         }
@@ -696,7 +692,7 @@ public class ArrangeActivity extends Activity {
         head.addView(done, btnLp());
         list.addView(head);
         TextView hint = new TextView(this);
-        hint.setText("Top slider: volume (tap the number to reset). Compress evens out loud and quiet bits; Reverb adds a room. All change while the song plays.");
+        hint.setText("Slide to set each track's volume (tap the number to reset); Effects opens that track's effects. Everything changes while the song plays.");
         hint.setTextColor(DIM);
         hint.setTextSize(13);
         hint.setPadding(0, dp(6), 0, dp(6));
@@ -734,8 +730,11 @@ public class ArrangeActivity extends Activity {
                 @Override public void onStopTrackingTouch(android.widget.SeekBar b) { save(); }
             });
             row.addView(sb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
-            row.addView(fxSlider(s, "Compress", true));
-            row.addView(fxSlider(s, "Reverb", false));
+            final int lane = i;
+            Button fxb = button("Effects: " + (s.fx == null ? "none" : s.fx.summary()) + "  ▸", BTN, TEXT);
+            fxb.setTextSize(13);
+            fxb.setOnClickListener(v -> { d.dismiss(); openTrackFx(lane); });
+            row.addView(fxb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
             val.setOnClickListener(v -> { s.gainDb = 0; sb.setProgress((int) Math.round(-MIN_DB * 2)); val.setText(dbText(0)); save(); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(8);
@@ -749,34 +748,18 @@ public class ArrangeActivity extends Activity {
         d.show();
     }
 
-    /** A small "name  amount" slider for one of a lane's effects (0 = off). */
-    private View fxSlider(Source s, String label, boolean compress) {
-        LinearLayout box = new LinearLayout(this);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        TextView l = new TextView(this);
-        l.setTextColor(DIM);
-        l.setTextSize(13);
-        double now = s.fx == null ? 0 : (compress ? s.fx.compress : s.fx.reverb);
-        l.setText(fxText(label, now));
-        box.addView(l, new LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT));
-        android.widget.SeekBar sb = new android.widget.SeekBar(this);
-        sb.setMax(100);
-        sb.setProgress((int) Math.round(now * 100));
-        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
-                if (!user) return;
-                if (s.fx == null) s.fx = new LaneFx(rate);
-                if (compress) s.fx.compress = p / 100.0; else s.fx.reverb = p / 100.0;
-                l.setText(fxText(label, p / 100.0));
-            }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
-            @Override public void onStopTrackingTouch(android.widget.SeekBar b) { save(); }
-        });
-        box.addView(sb, new LinearLayout.LayoutParams(0, dp(36), 1));
-        return box;
+    /** A track's volume and effects chain. */
+    private void openTrackFx(int lane) {
+        Source s = sources.get(lane);
+        if (s.fx == null) s.fx = new LaneFx(rate);
+        double[] g = {s.gainDb};
+        new FxScreen(this, new FxScreen.Host() {
+            @Override public boolean isPlaying() { return playing; }
+            @Override public void togglePlay() { if (playing) stop(); else play(); }
+            @Override public void changed() { save(); lanes.invalidate(); }
+            @Override public int rate() { return rate; }
+        }).showTrack(s.label != null ? s.label : s.name, LANE_COLORS[lane % LANE_COLORS.length], g, () -> s.gainDb = g[0], s.fx);
     }
-
-    private static String fxText(String label, double v) { return label + (v <= 0 ? "  off" : "  " + Math.round(v * 100)); }
 
     // ---- a track's menu: tap its name ------------------------------------------------------------------
 
@@ -799,7 +782,7 @@ public class ArrangeActivity extends Activity {
         box.addView(head);
         box.addView(menuItem(s.muted ? "🔊  Unmute" : "🔇  Mute", () -> { s.muted = !s.muted; changed(); }, pw));
         box.addView(menuItem(s.solo ? "◎  Unsolo" : "◉  Solo (only soloed tracks play)", () -> { s.solo = !s.solo; changed(); }, pw));
-        box.addView(menuItem("🎚  Volume & effects", () -> showMixer(lane), pw));
+        box.addView(menuItem("🎚  Volume & effects", () -> openTrackFx(lane), pw));
         box.addView(menuItem("✎  Rename", () -> renameTrack(s), pw));
         box.measure(View.MeasureSpec.makeMeasureSpec(dp(230), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
         int hgt = box.getMeasuredHeight();
