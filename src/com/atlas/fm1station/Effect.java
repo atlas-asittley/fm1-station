@@ -8,8 +8,9 @@ import java.util.Locale;
  * blocks. The DSP is written here from the standard textbook designs (no outside code).
  */
 abstract class Effect {
-    static final String[] TYPES = {"Compressor", "Reverb", "Delay", "Distortion", "Phaser", "Flanger"};
+    static final String[] TYPES = {"Auto-tune", "Compressor", "Reverb", "Delay", "Distortion", "Phaser", "Flanger"};
     static final String[] BLURBS = {
+            "Snaps your voice to the nearest note: gently, or hard for the robotic sound.",
             "Evens out loud and quiet; heavier settings squash it flat and upfront.",
             "Puts it in a space: a room, a hall, a plate.",
             "Echoes in time with the song.",
@@ -87,6 +88,11 @@ abstract class Effect {
                     new Preset("Fast swirl", "rate", 2.5, "depth", 60.0, "feedback", 40.0, "mix", 50.0),
                     new Preset("Deep and sharp", "rate", 0.5, "depth", 100.0, "feedback", 80.0, "mix", 60.0),
             };
+            case "Auto-tune": return new Preset[]{
+                    new Preset("Natural", "speed", 60.0, "amount", 80.0),
+                    new Preset("Tight pop", "speed", 15.0, "amount", 100.0),
+                    new Preset("Robot (hard snap)", "speed", 0.0, "amount", 100.0),
+            };
             case "Flanger": return new Preset[]{
                     new Preset("Gentle", "rate", 0.15, "depth", 1.5, "delay", 1.5, "feedback", 30.0, "mix", 40.0),
                     new Preset("Jet", "rate", 0.1, "depth", 4.0, "delay", 0.8, "feedback", 70.0, "mix", 50.0),
@@ -134,6 +140,7 @@ abstract class Effect {
             case "Distortion": return new Distortion(rate);
             case "Phaser": return new Phaser(rate);
             case "Flanger": return new Flanger(rate);
+            case "Auto-tune": return new AutoTune(rate);
             default: return null;
         }
     }
@@ -406,6 +413,156 @@ abstract class Effect {
         }
 
         @Override String summary() { return p("rate").text() + ", " + p("depth").text(); }
+    }
+
+    // ---- Auto-tune: hear the note being sung, snap it to the nearest allowed note ----------------------
+    //
+    // Pitch is found with the YIN method (de Cheveigné & Kawahara, 2002) on a half-rate copy of the sound, every
+    // 256 samples. The correction is eased toward its target ("Speed": 0 = instant, the robotic effect) and applied
+    // by a delay-line pitch shifter: two read taps sliding through a short window, cross-faded so their sum stays
+    // even. Notes default to all twelve (no key needed); a key and scale can narrow them.
+
+    static final class AutoTune extends Effect {
+        static final String[] KEYS = {"Any (all notes)", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+        private static final int[] MAJOR = {0, 2, 4, 5, 7, 9, 11}, MINOR = {0, 2, 3, 5, 7, 8, 10};
+        private static final int HOP = 256, AN = 2048;          // analysis every HOP samples over AN samples
+        private final float[] hist = new float[AN];
+        private int hw, sinceHop;
+        private final float[] dline = new float[8192];
+        private int dw;
+        private double phase, corrNow, corrTarget;
+        private final int win;
+        volatile double heardMidi = -1, targetMidi = -1;          // for the screen
+
+        AutoTune(int rate) {
+            super("Auto-tune", rate);
+            params = new Param[]{
+                    new Param("speed", "Speed (0 = robotic snap)", 0, 200, 20, "ms"),
+                    new Param("amount", "Amount", 0, 100, 100, "%"),
+                    new Param("key", "Key (optional)", KEYS, 0),
+                    new Param("scale", "Scale (with a key)", new String[]{"Major", "Minor"}, 0),
+                    new Param("mix", "Mix", 0, 100, 100, "%"),
+            };
+            win = Math.max(256, rate / 48);                       // ~21 ms
+        }
+
+        @Override void reset() {
+            java.util.Arrays.fill(hist, 0); java.util.Arrays.fill(dline, 0);
+            corrNow = corrTarget = 0; phase = 0; heardMidi = targetMidi = -1;
+        }
+
+        /** The nearest allowed note to a (fractional) MIDI note. */
+        private double snap(double midi) {
+            int key = (int) Math.round(v("key"));
+            if (key == 0) return Math.round(midi);
+            int root = key - 1;
+            int[] sc = v("scale") >= 0.5 ? MINOR : MAJOR;
+            double best = Math.round(midi), bd = 99;
+            for (int o = -1; o <= 1; o++) {
+                int base = (int) Math.floor(midi / 12) * 12 + o * 12;
+                for (int d : sc) {
+                    double n = base + root + d;
+                    if (Math.abs(n - midi) < bd) { bd = Math.abs(n - midi); best = n; }
+                }
+            }
+            return best;
+        }
+
+        /** YIN on the last AN samples, decimated by 2. Returns Hz, or -1 when not clearly a note. */
+        private double detect() {
+            int n = AN / 2, sr = rate / 2;
+            float[] x = new float[n];
+            for (int i = 0; i < n; i++) {
+                int a = (hw + 2 * i) % AN, b = (hw + 2 * i + 1) % AN;
+                x[i] = (hist[a] + hist[b]) * 0.5f;
+            }
+            double energy = 0;
+            for (float v : x) energy += v * v;
+            if (energy / n < 1e-6) return -1;                      // silence
+            int tMin = Math.max(2, sr / 1000), tMax = Math.min(n / 2, sr / 70);
+            int W = n - tMax;
+            double[] d = new double[tMax + 1];
+            for (int t = 1; t <= tMax; t++) {
+                double sum = 0;
+                for (int i = 0; i < W; i++) { double df = x[i] - x[i + t]; sum += df * df; }
+                d[t] = sum;
+            }
+            double run = 0;
+            double[] cm = new double[tMax + 1];
+            cm[0] = 1;
+            for (int t = 1; t <= tMax; t++) { run += d[t]; cm[t] = run > 0 ? d[t] * t / run : 1; }
+            int tau = -1;
+            for (int t = tMin; t <= tMax; t++) {
+                if (cm[t] < 0.15) {
+                    while (t + 1 <= tMax && cm[t + 1] < cm[t]) t++;
+                    tau = t;
+                    break;
+                }
+            }
+            if (tau < 0) return -1;
+            double tt = tau;                                       // parabolic refinement
+            if (tau > 1 && tau < tMax) {
+                double a = cm[tau - 1], b = cm[tau], c = cm[tau + 1], den = a + c - 2 * b;
+                if (Math.abs(den) > 1e-12) tt = tau + 0.5 * (a - c) / den;
+            }
+            return sr / tt;
+        }
+
+        @Override void process(float[] b, int n, double bpm) {
+            double amount = v("amount") / 100, mix = v("mix") / 100;
+            double sp = v("speed");
+            double ease = sp <= 0.5 ? 1 : 1 - Math.exp(-1.0 / (sp * 0.001 * rate));
+            int dlen = dline.length;
+            for (int i = 0; i < n; i++) {
+                float x = (b[2 * i] + b[2 * i + 1]) * 0.5f;
+                hist[hw] = x;
+                if (++hw >= AN) hw = 0;
+                if (++sinceHop >= HOP) {
+                    sinceHop = 0;
+                    double f = detect();
+                    if (f > 0) {
+                        double midi = 69 + 12 * Math.log(f / 440) / Math.log(2);
+                        double tgt = snap(midi);
+                        heardMidi = midi; targetMidi = tgt;
+                        corrTarget = (tgt - midi) * amount;
+                    } else {
+                        heardMidi = targetMidi = -1;
+                        corrTarget = 0;
+                    }
+                }
+                corrNow += (corrTarget - corrNow) * ease;
+                double ratio = Math.pow(2, corrNow / 12);
+                dline[dw] = x;
+                phase += (1 - ratio) / win;
+                if (phase >= 1) phase -= 1; else if (phase < 0) phase += 1;
+                double p2 = phase + 0.5; if (p2 >= 1) p2 -= 1;
+                float y = (float) (tap(dw, 2 + phase * win) * Math.pow(Math.sin(Math.PI * phase), 2)
+                        + tap(dw, 2 + p2 * win) * Math.pow(Math.sin(Math.PI * p2), 2));
+                if (++dw >= dlen) dw = 0;
+                float out = (float) (x * (1 - mix) + y * mix);
+                float side = (b[2 * i] - b[2 * i + 1]) * 0.5f * (float) (1 - mix);
+                b[2 * i] = out + side;
+                b[2 * i + 1] = out - side;
+            }
+        }
+
+        private float tap(int w, double back) {
+            double pos = w - back;
+            while (pos < 0) pos += dline.length;
+            int i0 = (int) pos;
+            float f = (float) (pos - i0);
+            return dline[i0 % dline.length] * (1 - f) + dline[(i0 + 1) % dline.length] * f;
+        }
+
+        static String noteName(double midi) {
+            String[] nm = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+            int m = (int) Math.round(midi);
+            return nm[((m % 12) + 12) % 12] + (m / 12 - 1);
+        }
+
+        @Override String summary() {
+            return (v("key") < 0.5 ? "all notes" : p("key").text() + " " + p("scale").text().toLowerCase()) + ", " + p("speed").text();
+        }
     }
 
     // ---- Flanger: a very short echo whose length sweeps ----------------------------------------------

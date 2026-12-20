@@ -59,7 +59,10 @@ on the FM-1, record those into the same tune, and place them where needed.
   effects" or Mix → "Effects ▸". Compressor: threshold, ratio, attack, release, make-up, parallel mix + live squash
   meter. Reverb: kinds Room/Hall/Plate/Cathedral/Small booth (presets of size/tone/pre-delay), mix, size, tone,
   pre-delay, width. Delay: tempo-synced times, mix, repeats, tone, ping-pong. Distortion: warm/crunch/fuzz, drive,
-  tone, mix, output. Phaser, Flanger. 0.22's two sliders migrate into a chain. Pitch correction not built yet.)
+  tone, mix, output. Phaser, Flanger. 0.22's two sliders migrate into a chain.)
+  0.28 Auto-tune (owner: "just snap to the nearest note"): YIN pitch detection (half rate, every 256 samples) +
+  delay-line pitch shifter; default all 12 notes, optional key + major/minor; Speed (0 = robotic), Amount, Mix;
+  live "hearing X -> snapping to Y". Sim: detuned tones corrected to within 1 cent. Reading the key from the FM-1: not built.
   0.26: 3-5 presets per effect (Effect.presets), a row of buttons atop each effect's page. All DSP written in-house
   from textbook designs; the reverb follows the published Freeverb structure (public domain); no outside code.
   The owner's spec: add effects as a chain in an order you choose (compression then reverb, or the

@@ -248,6 +248,27 @@ final class FxScreen {
         }
         refresh[0].run();
 
+        if (e instanceof Effect.AutoTune) {              // live: the note heard and the note it's snapped to
+            TextView meter = label("", 16, TEXT, false);
+            meter.setPadding(dp(4), dp(12), 0, 0);
+            list.addView(meter);
+            Handler h = new Handler(Looper.getMainLooper());
+            Runnable tick = new Runnable() {
+                @Override public void run() {
+                    Effect.AutoTune at = (Effect.AutoTune) e;
+                    double heard = at.heardMidi, tgt = at.targetMidi;
+                    if (!host.isPlaying()) meter.setText("Press Play to see the notes it hears.");
+                    else if (heard < 0) meter.setText("Hearing: no clear note");
+                    else {
+                        int cents = (int) Math.round((heard - tgt) * 100);
+                        meter.setText(String.format(Locale.US, "Hearing %s (%+d cents) → snapping to %s",
+                                Effect.AutoTune.noteName(heard), cents, Effect.AutoTune.noteName(tgt)));
+                    }
+                    if (d.isShowing()) h.postDelayed(this, 120);
+                }
+            };
+            d.setOnShowListener(x -> h.post(tick));
+        }
         if (e instanceof Effect.Compressor) {            // live meter: how much it's squashing
             TextView meter = label("", 15, TEXT, false);
             meter.setPadding(dp(4), dp(12), 0, 0);
