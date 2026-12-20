@@ -235,6 +235,29 @@ public final class SloopAddon implements Addon {
             if (len < 0 || div < 0 || mute < 0) return null;
             muteId = mute;
             String[] names = {"Track 1", "Track 2", "Track 3", "Drums"};
+            try {                                              // each synth track's sound name, e.g. "Track 1 · E.PIANO"
+                int[] tr = l.request(27, new int[0], 500, 1);   // TRACK: sel, NTRK, per track engine, preset, level v14, mute, armed
+                java.util.Map<Integer, List<String>> presetNames = new java.util.HashMap<>();
+                for (int t = 0; t < 3 && 2 + t * 6 + 1 < tr.length; t++) {
+                    int eng = tr[2 + t * 6], pre = tr[3 + t * 6];
+                    if (!presetNames.containsKey(eng)) {
+                        int[] nm = l.request(10, new int[]{eng}, 800, 1);   // NAMES: engine, count, names…
+                        List<String> list = new ArrayList<>();
+                        int p = 2;
+                        for (int k = 0; k < nm[1] && p < nm.length; k++) {
+                            StringBuilder b = new StringBuilder();
+                            while (p < nm.length && nm[p] != 0) b.append((char) nm[p++]);
+                            p++;
+                            list.add(b.toString().trim().replace('/', '-'));
+                        }
+                        presetNames.put(eng, list);
+                    }
+                    List<String> list = presetNames.get(eng);
+                    if (pre < list.size() && !list.get(pre).isEmpty()) names[t] = names[t] + " · " + list.get(pre);
+                }
+            } catch (Exception ignored) {
+                // names are a nicety
+            }
             Track[] out = new Track[4];
             for (int t = 0; t < 4; t++) {
                 int steps = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, len}, 500, 1), 2);

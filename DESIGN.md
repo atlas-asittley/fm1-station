@@ -60,7 +60,7 @@ on the FM-1, record those into the same tune, and place them where needed.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.11)
+## How it is built now (0.12)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -95,7 +95,12 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
    each clip is cut from the SECOND play so it carries the tails of the first (seamless loop). Clips go to
    Music/FM1 Station/<tune>/, the song save to Download/FM1 Station/<tune>/. Silent tracks are skipped; tracks
    muted beforehand are skipped and left muted. Firmwares with no add-on support: by hand (not built).
-5. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
+5. **Lanes** (0.12, `ArrangeActivity.java`, first cut, untested): the owner's spec (2026-12-20): a storyboard for
+   the song. One lane per clip of a tune (drums, tracks, later fills and vocals). Drag clips along the beat grid
+   (snap bar / beat / quarter beat); tap one to select, then "Copy after" (lands right after it) or Delete; drag a
+   selected clip's ends to shorten/lengthen it, snapped (longer than the recording repeats it); Play from the top
+   or from a tapped point on the ruler. Arrangement saved per tune in app storage (JSON). Expect to iterate by feel.
+   Synth tracks are named by their sound (SLOOP TRACK + NAMES), e.g. "Track 1 · E.PIANO".
 6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 

@@ -385,6 +385,12 @@ public class MainActivity extends Activity {
         fillTunes();
     }
 
+    private static int trackOrder(String n) {
+        if (n.startsWith("Drums")) return 0;
+        for (int t = 1; t <= 3; t++) if (n.startsWith("Track " + t)) return t;
+        return 9;
+    }
+
     /** Clips grouped by tune, newest tune first. */
     private void fillTunes() {
         tuneList.removeAllViews();
@@ -401,9 +407,18 @@ public class MainActivity extends Activity {
             h.setTypeface(Typeface.DEFAULT_BOLD);
             h.setPadding(0, dp(10), 0, 0);
             tuneList.addView(h);
+            final String tuneName = e.getKey();
+            Button arr = button("Arrange on lanes", ACCENT, Color.BLACK);
+            arr.setOnClickListener(v -> {
+                stopPlayer();
+                startActivity(new Intent(this, ArrangeActivity.class).putExtra(ArrangeActivity.EXTRA_TUNE, tuneName));
+            });
+            tuneList.addView(arr, spaced(full()));
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            fillList(box, e.getValue(), false);
+            java.util.List<Store.Item> g = e.getValue();
+            java.util.Collections.sort(g, (x, y) -> trackOrder(x.name) != trackOrder(y.name) ? trackOrder(x.name) - trackOrder(y.name) : x.name.compareTo(y.name));
+            fillList(box, g, false);
             tuneList.addView(box);
         }
     }
