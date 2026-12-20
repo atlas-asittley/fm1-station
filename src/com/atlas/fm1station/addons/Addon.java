@@ -41,4 +41,7 @@ public interface Addon {
     List<Setting> checkSettings(Context ctx) throws IOException;
 
     void fixSettings(Context ctx, List<Setting> s) throws IOException;
+
+    /** The tempo the FM-1 is set to (BPM), or 0 when this firmware can't say. */
+    double tempo(Context ctx);
 }

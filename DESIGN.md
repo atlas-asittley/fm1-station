@@ -33,8 +33,10 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   USB audio streaming interface and reads isochronous packets itself (`jni/usbiso.c`). This means the app owns the
   USB device while recording: Android's MIDI service can't share it, so MIDI during a take is read straight off
   the USB-MIDI bulk endpoint too (`Recorder.startMidi`).
-- **Timing comes from the FM-1's MIDI clock**, stamped in audio frames, not from guessing at the audio. Clips are
-  cut from START and the clock's 24 ticks a beat (averaged over the take for a steady tempo).
+- **Timing: the sound is the ruler.** On the owner's FM-1 (SLOOP 2.8.5, set to 90 BPM) the MIDI clock arrived at
+  ~101-110 BPM by the phone's own clock while the audio rate was right (47,985 frames/s): the clock's RATE can't be
+  trusted (cause not found; SLOOP's clkout code looks right on paper). So: START = rough downbeat; tempo from the
+  firmware add-on when it can say; exact bar length and downbeat measured from the audio itself.
 - **Separate tracks = one synced pass per soloed track** while a firmware only sends a stereo mix (SLOOP). A
   firmware that sends several channels (melodee: 4) gives them in one pass.
 - **Files live in ordinary phone folders** so other apps see them: songs in `Download/FM1 Station/`, recordings in
@@ -47,7 +49,7 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.6)
+## How it is built now (0.8)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -60,7 +62,7 @@ No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Pla
 | `addons/sloop/SloopAddon.java` | SLOOP: detect (INFO), songs, settings check/fix (SYNC = INT, CLOCK = OUT via DESC labels + GET/SET) |
 | `addons/sloop/SloopLink.java` | SLOOP editor protocol (SysEx over Android MIDI): one request, one reply |
 | `addons/sloop/SloopBackup.java` | SLOOP full backup / restore, in the SLOOP editor's own JSON format |
-| `Clips.java` | Cuts a take to whole bars: least-squares fit of clock ticks; beat 1 = first tick received after START; 4/4. `align` measures the MIDI-vs-audio delay from the take's own hits (onset curve scored on the 16th grid, ±50 ms, 0.25 ms steps; synthetic tests within 0.25 ms) and shifts the cut; the last measured delay is reused for takes without clear hits |
+| `Clips.java` | Cuts a take to whole bars. Tempo estimate from the add-on (`Addon.tempo`, SLOOP reads global BPM) else the clock; `refine` measures the exact bar length from the sound (first bar vs the rest, ±25 %, coarse then sample-exact); START's pulse gives the rough downbeat, `align` pins it with the take's hits (±70 ms). Synthetic test: exact bar, start within 0.25 ms, even from a 22 %-wrong estimate |
 | `LoopPlayer.java` | Gapless, sample-exact looping of a WAV (to hear whether a cut is clean) |
 | `Store.java` | Saving and listing files in the phone's Download and Music folders |
 | `Updater.java` | Checks the latest GitHub release and installs it with PackageInstaller |
@@ -70,8 +72,8 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 
 ## Next
 
-1. **Confirm the cut on hardware** (Loop button). 0.5's cut stumbled on a 1-bar pattern recorded twice (length
-   right, so the start was off: the MIDI-vs-audio delay). 0.6 measures and corrects that delay automatically.
+1. **Confirm the cut on hardware** (Loop button), 0.8. Diagnostics line in the message (phone clock vs frames vs
+   ticks, before/after START) — use it to understand SLOOP's fast clock; maybe report upstream (ask the owner first).
 2. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
 3. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
 4. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what

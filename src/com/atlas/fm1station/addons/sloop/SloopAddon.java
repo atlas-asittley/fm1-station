@@ -109,5 +109,26 @@ public final class SloopAddon implements Addon {
         }
     }
 
+    /** Global BPM (found by its DESC label), read with GET. */
+    @Override public double tempo(Context ctx) {
+        SloopLink l = null;
+        try {
+            l = SloopLink.open(ctx);
+            SloopBackup.Info info = SloopBackup.info(l);
+            for (int id = 0; id < info.gcount; id++) {
+                int[] d = l.request(SloopLink.DESC, new int[]{1, id}, 500, 1);
+                StringBuilder label = new StringBuilder();
+                for (int p = 9; p < d.length && d[p] != 0; p++) label.append((char) d[p]);
+                if (!"BPM".equals(label.toString())) continue;
+                int[] g = l.request(SloopLink.GET, new int[]{1, id}, 500, 1);
+                return v14(g, 2);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (l != null) l.close();
+        }
+        return 0;
+    }
+
     private static int v14(int[] a, int at) { return (a[at] | (a[at + 1] << 7)) - 8192; }
 }

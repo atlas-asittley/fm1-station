@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private Uri playing;
     private boolean busy;
     private long recStart;
+    private volatile double tempoHint;
 
     private TextView status, message, recTime;
     private LinearLayout updateBar, setupBar;
@@ -78,7 +79,7 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver permReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-            if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) startRecording(d);
+            if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) prepareAndRecord(d);
             else say("The phone didn't allow USB access, so I can't record. Tap Record again and choose Allow.");
         }
     };
@@ -531,10 +532,20 @@ public class MainActivity extends Activity {
         if (busy) { say("Wait for the song transfer to finish first."); return; }
         UsbDevice d = UsbAudio.find(usb);
         if (d == null) { say("Plug the FM-1 into the phone first."); return; }
-        if (usb.hasPermission(d)) { startRecording(d); return; }
+        if (usb.hasPermission(d)) { prepareAndRecord(d); return; }
         Intent i = new Intent(ACTION_PERM).setPackage(getPackageName());
         PendingIntent pi = PendingIntent.getBroadcast(this, 0, i, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         usb.requestPermission(d, pi);
+    }
+
+    /** Asks the firmware its tempo first (over MIDI: not possible once the recording owns the USB). */
+    private void prepareAndRecord(UsbDevice d) {
+        final Addon a = addon;
+        recBtn.setEnabled(false);
+        worker.execute(() -> {
+            tempoHint = a != null ? a.tempo(this) : 0;
+            ui.post(() -> { recBtn.setEnabled(true); startRecording(d); });
+        });
     }
 
     private void startRecording(UsbDevice d) {
@@ -564,15 +575,19 @@ public class MainActivity extends Activity {
                 String name = "FM-1 " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(new Date(recStart));
                 try {
                     if (frames > 0) {
-                        Clips.Cut cut = Clips.plan(t, rate, frames);
+                        Clips.Cut cut = Clips.plan(t, rate, frames, tempoHint);
+                        boolean refined = cut != null && Clips.refine(wav, cut, frames);
+                        long d = 0;
                         if (cut != null) {
-                            long d = Clips.align(wav, cut, rate);
+                            d = Clips.align(wav, cut, rate);
                             if (cut.measured) {
-                                prefs().edit().putLong("shift", d).apply();
+                                prefs().edit().putLong("shift2", d).apply();
                             } else {
-                                d = prefs().getLong("shift", 0);       // the last measured delay
+                                d = prefs().getLong("shift2", 0);      // the last measured delay
                             }
                             cut.shift(d, frames);
+                        }
+                        if (cut != null && cut.bars >= 1) {
                             File clip = new File(getCacheDir(), "clip.wav");
                             Clips.write(wav, clip, cut);
                             String clipName = name + String.format(Locale.US, " · %d BPM · %d bar%s",
@@ -581,7 +596,9 @@ public class MainActivity extends Activity {
                             clip.delete();
                             say(String.format(Locale.US, "Saved a clip cut to %d bar%s at %.2f BPM. Timing correction %+.1f ms (%s). Tap Loop to check the cut.",
                                     cut.bars, cut.bars == 1 ? "" : "s", cut.bpm, d * 1000.0 / rate,
-                                    cut.measured ? "measured from this take" : "from the last take with clear hits") + diagnostics(t, rate));
+                                    cut.measured ? "measured from this take" : "from the last take with clear hits") + diagnostics(t, rate)
+                                    + String.format(Locale.US, "\nTempo: FM-1 setting %s; bar length %s.", tempoHint > 0 ? String.format(Locale.US, "%.0f", tempoHint) : "unknown",
+                                    refined ? String.format(Locale.US, "measured from the sound (match %.2f)", cut.loopSimilarity) : "estimated (record two or more bars to measure it)"));
                         } else {
                             Store.saveRecording(MainActivity.this, name, wav);
                             say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate) + diagnostics(t, rate));
@@ -608,7 +625,17 @@ public class MainActivity extends Activity {
                 double span = (t.tickNanos.get(n - 1) - t.tickNanos.get(0)) / 1e9;
                 sb.append(String.format(Locale.US, "%d ticks over %.2f s = %.2f BPM by the phone's clock; ", n, span, span > 0 ? (n - 1) / 24.0 / span * 60 : 0));
                 long f = t.ticks.get(n - 1) - t.ticks.get(0);
-                sb.append(String.format(Locale.US, "%.2f BPM by audio frames.", f > 0 ? (n - 1) / 24.0 / (f / (double) rate) * 60 : 0));
+                sb.append(String.format(Locale.US, "%.2f BPM by audio frames", f > 0 ? (n - 1) / 24.0 / (f / (double) rate) * 60 : 0));
+                int k = t.startTick;
+                if (k >= 0 && n - k >= 2) {
+                    double sp = (t.tickNanos.get(n - 1) - t.tickNanos.get(k)) / 1e9;
+                    sb.append(String.format(Locale.US, "; after START %d ticks = %.2f BPM", n - k, sp > 0 ? (n - 1 - k) / 24.0 / sp * 60 : 0));
+                }
+                if (k > 1) {
+                    double sp = (t.tickNanos.get(k - 1) - t.tickNanos.get(0)) / 1e9;
+                    sb.append(String.format(Locale.US, "; before START %d ticks = %.2f BPM", k, sp > 0 ? (k - 1) / 24.0 / sp * 60 : 0));
+                }
+                sb.append(".");
             } else sb.append(n).append(" ticks.");
         }
         return sb.toString();

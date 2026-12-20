@@ -24,4 +24,5 @@ public final class Generic implements Addon {
     }
     @Override public List<Setting> checkSettings(Context ctx) { return Collections.emptyList(); }
     @Override public void fixSettings(Context ctx, List<Setting> s) {}
+    @Override public double tempo(Context ctx) { return 0; }
 }
