@@ -1,0 +1,587 @@
+package com.atlas.fm1station;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final int BG = 0xFF111318, CARD = 0xFF1C1F26, ACCENT = 0xFFF2A541, RED = 0xFFE5484D,
+            TEXT = 0xFFF1F1F1, DIM = 0xFF9AA0AA, BTN = 0xFF2B3040;
+    private static final String ACTION_PERM = "com.atlas.fm1station.USB_PERMISSION";
+    private static final int PICK_FILE = 7;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private UsbManager usb;
+    private final Recorder recorder = new Recorder();
+    private MediaPlayer player;
+    private Uri playing;
+    private boolean busy;
+    private long recStart;
+
+    private TextView status, message, recTime;
+    private LinearLayout updateBar;
+    private TextView updateText;
+    private BroadcastReceiver installReceiver;
+    private Updater.Release pending;
+    private Button saveBtn, openBtn, recBtn;
+    private ProgressBar progress;
+    private View meterFill;
+    private LinearLayout songList, recList;
+
+    private final BroadcastReceiver permReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) startRecording(d);
+            else say("The phone didn't allow USB access, so I can't record. Tap Record again and choose Allow.");
+        }
+    };
+
+    private final BroadcastReceiver detachReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { refreshStatus(); }
+    };
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        usb = (UsbManager) getSystemService(USB_SERVICE);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        buildUi();
+        registerReceiver(permReceiver, new IntentFilter(ACTION_PERM), Context.RECEIVER_NOT_EXPORTED);
+        IntentFilter f = new IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        registerReceiver(detachReceiver, f, Context.RECEIVER_EXPORTED);
+        installReceiver = Updater.register(this, this::say);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshStatus();
+        refreshLists();
+        checkForUpdate();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        refreshStatus();
+    }
+
+    @Override protected void onDestroy() {
+        recorder.stop();
+        stopPlayer();
+        unregisterReceiver(permReceiver);
+        unregisterReceiver(detachReceiver);
+        unregisterReceiver(installReceiver);
+        worker.shutdown();
+        super.onDestroy();
+    }
+
+    // ---- layout --------------------------------------------------------------------------
+
+    private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(28), dp(16), dp(32));
+        scroll.addView(root);
+
+        TextView title = text("FM-1 Station", 28, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(title);
+        status = text("", 15, DIM);
+        status.setPadding(0, dp(4), 0, dp(12));
+        root.addView(status);
+
+        updateBar = new LinearLayout(this);
+        updateBar.setOrientation(LinearLayout.VERTICAL);
+        updateBar.setBackground(round(0xFF1F3A2C, 14));
+        updateBar.setPadding(dp(14), dp(12), dp(14), dp(14));
+        updateText = text("", 15, TEXT);
+        updateBar.addView(updateText);
+        Button upd = button("Install update", 0xFF3DD68C, Color.BLACK);
+        upd.setOnClickListener(v -> installUpdate());
+        updateBar.addView(upd, spaced(full()));
+        updateBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ul = full();
+        ul.bottomMargin = dp(12);
+        root.addView(updateBar, ul);
+
+        message = text("", 16, ACCENT);
+        message.setPadding(0, 0, 0, dp(8));
+        message.setVisibility(View.GONE);
+        root.addView(message);
+
+        // songs
+        LinearLayout songs = card(root, "Songs", "Your whole FM-1 (song, sections, sounds, samples, settings) saved as one file you can put back later. Needs Sloop.");
+        saveBtn = button("Save song from FM-1", ACCENT, Color.BLACK);
+        saveBtn.setOnClickListener(v -> askSongName());
+        songs.addView(saveBtn, full());
+        openBtn = button("Put a song file on the FM-1…", BTN, TEXT);
+        openBtn.setOnClickListener(v -> pickFile());
+        songs.addView(openBtn, spaced(full()));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setVisibility(View.GONE);
+        songs.addView(progress, spaced(full()));
+        songList = new LinearLayout(this);
+        songList.setOrientation(LinearLayout.VERTICAL);
+        songs.addView(songList, spaced(full()));
+
+        // recording
+        LinearLayout rec = card(root, "Record", "Records the FM-1's sound straight off the cable, clean. Saved in Music, FM1 Station.");
+        recBtn = button("● Record", RED, Color.WHITE);
+        recBtn.setTextSize(22);
+        recBtn.setOnClickListener(v -> toggleRecord());
+        rec.addView(recBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
+        recTime = text("", 18, TEXT);
+        recTime.setGravity(Gravity.CENTER);
+        recTime.setPadding(0, dp(8), 0, dp(4));
+        rec.addView(recTime);
+        LinearLayout meter = new LinearLayout(this);
+        meter.setBackground(round(0xFF0B0C10, 6));
+        meterFill = new View(this);
+        meterFill.setBackground(round(0xFF3DD68C, 6));
+        meter.addView(meterFill, new LinearLayout.LayoutParams(0, dp(14)));
+        rec.addView(meter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+        recList = new LinearLayout(this);
+        recList.setOrientation(LinearLayout.VERTICAL);
+        rec.addView(recList, spaced(full()));
+
+        setContentView(scroll);
+    }
+
+    private LinearLayout card(LinearLayout root, String heading, String blurb) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(round(CARD, 16));
+        c.setPadding(dp(16), dp(14), dp(16), dp(16));
+        TextView h = text(heading, 21, TEXT);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        c.addView(h);
+        TextView bl = text(blurb, 14, DIM);
+        bl.setPadding(0, dp(2), 0, dp(12));
+        c.addView(bl);
+        LinearLayout.LayoutParams lp = full();
+        lp.bottomMargin = dp(16);
+        root.addView(c, lp);
+        return c;
+    }
+
+    private TextView text(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private Button button(String s, int bg, int fg) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTextColor(fg);
+        b.setBackground(round(bg, 12));
+        b.setMinHeight(dp(56));
+        return b;
+    }
+
+    private Button small(String s) {
+        Button b = button(s, BTN, TEXT);
+        b.setTextSize(14);
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        return b;
+    }
+
+    private GradientDrawable round(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private LinearLayout.LayoutParams full() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private LinearLayout.LayoutParams spaced(LinearLayout.LayoutParams lp) {
+        lp.topMargin = dp(10);
+        return lp;
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    // ---- status & lists ------------------------------------------------------------------
+
+    private void refreshStatus() {
+        UsbDevice d = UsbAudio.find(usb);
+        if (d == null) status.setText("FM-1 not plugged in");
+        else {
+            String n = d.getProductName();
+            status.setText("FM-1 connected" + (n != null ? " (" + n + ")" : ""));
+        }
+        status.append("  ·  app v" + versionName());
+    }
+
+    private void refreshLists() {
+        fillList(songList, Store.songs(this), true);
+        fillList(recList, Store.recordings(this), false);
+    }
+
+    private void fillList(LinearLayout list, List<Store.Item> items, boolean songs) {
+        list.removeAllViews();
+        if (items.isEmpty()) {
+            list.addView(text(songs ? "No saved songs yet." : "No recordings yet.", 14, DIM));
+            return;
+        }
+        SimpleDateFormat df = new SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US);
+        for (Store.Item it : items) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+            TextView name = text(it.name.replaceAll("\\.(json|wav)$", ""), 16, TEXT);
+            row.addView(name);
+            String sub = df.format(new Date(it.modified * 1000));
+            if (!songs) sub += "  ·  " + secondsOf(it.size);
+            row.addView(text(sub, 13, DIM));
+            LinearLayout btns = new LinearLayout(this);
+            btns.setPadding(0, dp(6), 0, 0);
+            if (songs) {
+                Button r = small("Put on FM-1");
+                r.setOnClickListener(v -> confirmRestore(it.uri, name.getText().toString()));
+                btns.addView(r, rowBtn());
+            } else {
+                Button p = small(it.uri.equals(playing) ? "■ Stop" : "▶ Play");
+                p.setOnClickListener(v -> togglePlay(it.uri));
+                btns.addView(p, rowBtn());
+            }
+            Button s = small("Share");
+            s.setOnClickListener(v -> share(it.uri, songs ? "application/json" : "audio/wav"));
+            btns.addView(s, rowBtn());
+            Button del = small("Delete");
+            del.setOnClickListener(v -> confirmDelete(it.uri, name.getText().toString()));
+            btns.addView(del, rowBtn());
+            row.addView(btns);
+            list.addView(row);
+        }
+    }
+
+    /** Rough length of a WAV from its size (the FM-1 sends 16-bit stereo at 44.1 / 48 kHz). */
+    private static String secondsOf(long bytes) {
+        long s = Math.max(0, (bytes - 44) / (4 * 46000));
+        return s < 60 ? "about " + s + " s" : "about " + (s / 60) + " min " + (s % 60) + " s";
+    }
+
+    private LinearLayout.LayoutParams rowBtn() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        lp.rightMargin = dp(8);
+        return lp;
+    }
+
+    private void say(String s) {
+        ui.post(() -> {
+            message.setText(s);
+            message.setVisibility(s == null || s.isEmpty() ? View.GONE : View.VISIBLE);
+        });
+    }
+
+    private void setBusy(boolean b) {
+        busy = b;
+        ui.post(() -> {
+            saveBtn.setEnabled(!b);
+            openBtn.setEnabled(!b);
+            saveBtn.setAlpha(b ? 0.5f : 1f);
+            openBtn.setAlpha(b ? 0.5f : 1f);
+            progress.setVisibility(b ? View.VISIBLE : View.GONE);
+            progress.setProgress(0);
+            if (b) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else if (!recorder.isRunning()) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+    }
+
+    private void showProgress(long done, long total) {
+        ui.post(() -> progress.setProgress((int) (1000 * done / Math.max(1, total))));
+    }
+
+    // ---- songs ---------------------------------------------------------------------------
+
+    private void askSongName() {
+        if (busy || recorder.isRunning()) return;
+        EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        in.setText("Song " + new SimpleDateFormat("MMM d yyyy h.mm a", Locale.US).format(new Date()));
+        in.selectAll();
+        new AlertDialog.Builder(this)
+                .setTitle("Name this song")
+                .setView(in)
+                .setPositiveButton("Save", (d, w) -> saveSong(cleanName(in.getText().toString())))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static String cleanName(String s) {
+        s = s.replaceAll("[\\\\/:*?\"<>|]", "-").trim();
+        return s.isEmpty() ? "Song" : s;
+    }
+
+    private void saveSong(String name) {
+        setBusy(true);
+        say("Saving from the FM-1… keep it plugged in.");
+        worker.execute(() -> {
+            SloopLink link = null;
+            try {
+                link = SloopLink.open(this);
+                JSONObject file = SloopBackup.capture(link, this::showProgress);
+                Store.saveSong(this, name, file.toString());
+                say("Saved \"" + name + "\".");
+            } catch (Exception e) {
+                say("Couldn't save: " + msg(e));
+            } finally {
+                if (link != null) link.close();
+                setBusy(false);
+                ui.post(this::refreshLists);
+            }
+        });
+    }
+
+    private void pickFile() {
+        if (busy || recorder.isRunning()) return;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, PICK_FILE);
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == PICK_FILE && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri u = data.getData();
+            String n = u.getLastPathSegment();
+            confirmRestore(u, n == null ? "that file" : n.replaceAll(".*[/:]", ""));
+        }
+    }
+
+    private void confirmRestore(Uri uri, String name) {
+        if (busy || recorder.isRunning()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Put \"" + name + "\" on the FM-1?")
+                .setMessage("This replaces everything on the FM-1 (song, sections, sounds, samples, settings) with this file. Stop the song on the FM-1 first.")
+                .setPositiveButton("Put it on", (d, w) -> restore(uri, name))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void restore(Uri uri, String name) {
+        setBusy(true);
+        say("Putting \"" + name + "\" on the FM-1… keep it plugged in.");
+        worker.execute(() -> {
+            SloopLink link = null;
+            try {
+                JSONObject file = new JSONObject(Store.readText(this, uri));
+                SloopBackup.objects(file);              // check the file before touching the device
+                link = SloopLink.open(this);
+                SloopBackup.restore(link, file, this::showProgress);
+                say("Done: \"" + name + "\" is on the FM-1.");
+            } catch (org.json.JSONException e) {
+                say("That file isn't a Sloop song.");
+            } catch (Exception e) {
+                say("Couldn't put it on the FM-1: " + msg(e));
+            } finally {
+                if (link != null) link.close();
+                setBusy(false);
+            }
+        });
+    }
+
+    // ---- recording -----------------------------------------------------------------------
+
+    private void toggleRecord() {
+        if (recorder.isRunning()) { recorder.stop(); recBtn.setEnabled(false); return; }
+        if (busy) { say("Wait for the song transfer to finish first."); return; }
+        UsbDevice d = UsbAudio.find(usb);
+        if (d == null) { say("Plug the FM-1 into the phone first."); return; }
+        if (usb.hasPermission(d)) { startRecording(d); return; }
+        Intent i = new Intent(ACTION_PERM).setPackage(getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(this, 0, i, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        usb.requestPermission(d, pi);
+    }
+
+    private void startRecording(UsbDevice d) {
+        stopPlayer();
+        File tmp = new File(getCacheDir(), "take.wav");
+        say("");
+        recStart = System.currentTimeMillis();
+        recBtn.setText("■ Stop");
+        recBtn.setBackground(round(0xFF7A1E22, 12));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        recorder.start(usb, d, tmp, new Recorder.Listener() {
+            @Override public void onLevel(float peak) {
+                ui.post(() -> {
+                    View parent = (View) meterFill.getParent();
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) meterFill.getLayoutParams();
+                    lp.width = (int) (parent.getWidth() * Math.min(1f, peak));
+                    meterFill.setLayoutParams(lp);
+                    meterFill.setBackground(round(peak > 0.98f ? RED : 0xFF3DD68C, 6));
+                    long s = (System.currentTimeMillis() - recStart) / 1000;
+                    recTime.setText(String.format(Locale.US, "%d:%02d", s / 60, s % 60));
+                });
+            }
+
+            @Override public void onError(String message) { say("Recording stopped: " + message); ui.post(() -> resetRecUi()); }
+
+            @Override public void onDone(File wav, long frames, int rate) {
+                String name = "FM-1 " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(new Date(recStart));
+                try {
+                    if (frames > 0) {
+                        Store.saveRecording(MainActivity.this, name, wav);
+                        say("Saved a " + (frames / rate) + " s recording.");
+                    } else say("Nothing came through from the FM-1.");
+                } catch (Exception e) {
+                    say("Couldn't save the recording: " + msg(e));
+                }
+                wav.delete();
+                ui.post(() -> { resetRecUi(); refreshLists(); });
+            }
+        });
+    }
+
+    private void resetRecUi() {
+        recBtn.setEnabled(true);
+        recBtn.setText("● Record");
+        recBtn.setBackground(round(RED, 12));
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) meterFill.getLayoutParams();
+        lp.width = 0;
+        meterFill.setLayoutParams(lp);
+        recTime.setText("");
+        if (!busy) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ---- playback, share, delete ---------------------------------------------------------
+
+    private void togglePlay(Uri uri) {
+        boolean same = uri.equals(playing);
+        stopPlayer();
+        if (!same) {
+            try {
+                player = new MediaPlayer();
+                player.setDataSource(this, uri);
+                player.setOnCompletionListener(mp -> { stopPlayer(); refreshLists(); });
+                player.prepare();
+                player.start();
+                playing = uri;
+            } catch (Exception e) {
+                stopPlayer();
+                say("Couldn't play it: " + msg(e));
+            }
+        }
+        refreshLists();
+    }
+
+    private void stopPlayer() {
+        if (player != null) { try { player.release(); } catch (Exception ignored) {} }
+        player = null;
+        playing = null;
+    }
+
+    private void share(Uri uri, String mime) {
+        Intent s = new Intent(Intent.ACTION_SEND);
+        s.setType(mime);
+        s.putExtra(Intent.EXTRA_STREAM, uri);
+        s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(s, "Share"));
+    }
+
+    private void confirmDelete(Uri uri, String name) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete \"" + name + "\"?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    if (uri.equals(playing)) stopPlayer();
+                    if (!Store.delete(this, uri)) say("Couldn't delete it.");
+                    refreshLists();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---- updates -------------------------------------------------------------------------
+
+    private int versionCode() {
+        try { return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); }
+        catch (Exception e) { return 0; }
+    }
+
+    private String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
+    }
+
+    private void checkForUpdate() {
+        final String cur = versionName();
+        new Thread(() -> {
+            Updater.Release r = Updater.check(cur);
+            ui.post(() -> {
+                pending = r;
+                if (r == null) { updateBar.setVisibility(View.GONE); return; }
+                updateText.setText("Update ready: version " + r.name + (r.notes.isEmpty() ? "" : "\n" + r.notes));
+                updateBar.setVisibility(View.VISIBLE);
+            });
+        }, "fm1-update-check").start();
+    }
+
+    private void installUpdate() {
+        if (pending == null) return;
+        if (recorder.isRunning() || busy) { say("Finish the recording or transfer first."); return; }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            say("Allow FM-1 Station to install updates (one time), then come back and tap Install update.");
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        final Updater.Release r = pending;
+        worker.execute(() -> {
+            try { Updater.install(this, r, this::say); }
+            catch (Exception e) { say("Couldn't update: " + msg(e)); }
+        });
+    }
+
+    private static String msg(Exception e) { return e.getMessage() == null ? e.toString() : e.getMessage(); }
+}

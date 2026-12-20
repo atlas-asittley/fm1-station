@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SLOOP / Felucca on the FM-1: USB 1209:0001 -->
+    <usb-device vendor-id="4617" product-id="1" />
+</resources>
