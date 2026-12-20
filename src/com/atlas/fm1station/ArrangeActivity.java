@@ -60,6 +60,7 @@ public class ArrangeActivity extends Activity {
         double beats;         // its loop length
         boolean muted, solo;
         volatile double gainDb;   // the lane's volume, 0 = as recorded
+        LaneFx fx;                // its effects (made when first set)
     }
 
     /** One placement of a clip on its lane. */
@@ -359,6 +360,14 @@ public class ArrangeActivity extends Activity {
                 }
             }
             if (o.has("snap")) snap = o.getDouble("snap");
+            JSONObject fxs = o.optJSONObject("fx");
+            if (fxs != null) for (Source x : sources) {
+                JSONObject fj = fxs.optJSONObject(x.name);
+                if (fj == null) continue;
+                x.fx = new LaneFx(rate);
+                x.fx.compress = fj.optDouble("compress", 0);
+                x.fx.reverb = fj.optDouble("reverb", 0);
+            }
             JSONObject gains = o.optJSONObject("gain");
             if (gains != null) for (Source x : sources) if (gains.has(x.name)) x.gainDb = gains.optDouble(x.name, 0);
             JSONArray so = o.optJSONArray("solo");
@@ -393,6 +402,14 @@ public class ArrangeActivity extends Activity {
             JSONObject gains = new JSONObject();
             for (Source x : sources) if (x.gainDb != 0) gains.put(x.name, x.gainDb);
             o.put("gain", gains);
+            JSONObject fxs = new JSONObject();
+            for (Source x : sources) if (x.fx != null && (x.fx.compress > 0 || x.fx.reverb > 0)) {
+                JSONObject f = new JSONObject();
+                f.put("compress", x.fx.compress);
+                f.put("reverb", x.fx.reverb);
+                fxs.put(x.name, f);
+            }
+            o.put("fx", fxs);
             JSONArray a = new JSONArray();
             for (Item x : items) {
                 JSONObject j = new JSONObject();
@@ -532,25 +549,42 @@ public class ArrangeActivity extends Activity {
         synchronized (items) { snapshot.clear(); snapshot.addAll(items); }
         boolean anySolo = false;
         for (Source s : sources) if (s.solo) anySolo = true;
-        for (Item x : snapshot) {
-            Source s = sources.get(x.lane);
+        if (laneBuf.length < n * 2) laneBuf = new float[n * 2];
+        for (int lane = 0; lane < sources.size(); lane++) {       // each lane: its clips, its effects, its volume
+            Source s = sources.get(lane);
             if (s.muted || (anySolo && !s.solo)) continue;
-            long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
-            if (s1 <= frame || s0 >= frame + n) continue;
-            long off = Math.round(x.offset * fpb);
-            int len = s.l.length;
-            float g = (float) Math.pow(10, s.gainDb / 20);
-            for (int i = 0; i < n; i++) {
-                long f = frame + i;
-                if (f < s0 || f >= s1) continue;
-                int k = (int) (((f - s0 + off) % len + len) % len);   // longer than the recording: it repeats
-                out[2 * i] += s.l[k] * g;
-                out[2 * i + 1] += s.r[k] * g;
+            boolean any = false;
+            java.util.Arrays.fill(laneBuf, 0, n * 2, 0);
+            for (Item x : snapshot) {
+                if (x.lane != lane) continue;
+                long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
+                if (s1 <= frame || s0 >= frame + n) continue;
+                any = true;
+                long off = Math.round(x.offset * fpb);
+                int len = s.l.length;
+                for (int i = 0; i < n; i++) {
+                    long f = frame + i;
+                    if (f < s0 || f >= s1) continue;
+                    int k = (int) (((f - s0 + off) % len + len) % len);   // longer than the recording: it repeats
+                    laneBuf[2 * i] += s.l[k];
+                    laneBuf[2 * i + 1] += s.r[k];
+                }
             }
+            LaneFx fx = s.fx;
+            if (!any && (fx == null || !fx.ringing())) continue;
+            if (fx != null) fx.process(laneBuf, n);
+            float g = (float) Math.pow(10, s.gainDb / 20);
+            for (int i = 0; i < n * 2; i++) out[i] += laneBuf[i] * g;
         }
     }
 
+    private float[] laneBuf = new float[4096];
+
+    /** Clears every lane's effect tails (a fresh start on Play). */
+    private void resetFx() { for (Source s : sources) if (s.fx != null) s.fx.reset(); }
+
     private void render(double fromBeat) {
+        resetFx();
         int ch = 2, block = 1024;
         int min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
         AudioTrack at = new AudioTrack.Builder()
@@ -653,7 +687,7 @@ public class ArrangeActivity extends Activity {
         head.addView(done, btnLp());
         list.addView(head);
         TextView hint = new TextView(this);
-        hint.setText("Slide to set each track's volume; it changes while the song plays. Tap the number to reset it.");
+        hint.setText("Top slider: volume (tap the number to reset). Compress evens out loud and quiet bits; Reverb adds a room. All change while the song plays.");
         hint.setTextColor(DIM);
         hint.setTextSize(13);
         hint.setPadding(0, dp(6), 0, dp(6));
@@ -690,6 +724,8 @@ public class ArrangeActivity extends Activity {
                 @Override public void onStopTrackingTouch(android.widget.SeekBar b) { save(); }
             });
             row.addView(sb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+            row.addView(fxSlider(s, "Compress", true));
+            row.addView(fxSlider(s, "Reverb", false));
             val.setOnClickListener(v -> { s.gainDb = 0; sb.setProgress((int) Math.round(-MIN_DB * 2)); val.setText(dbText(0)); save(); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(8);
@@ -702,6 +738,35 @@ public class ArrangeActivity extends Activity {
         d.setOnDismissListener(x -> { save(); lanes.invalidate(); });
         d.show();
     }
+
+    /** A small "name  amount" slider for one of a lane's effects (0 = off). */
+    private View fxSlider(Source s, String label, boolean compress) {
+        LinearLayout box = new LinearLayout(this);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        TextView l = new TextView(this);
+        l.setTextColor(DIM);
+        l.setTextSize(13);
+        double now = s.fx == null ? 0 : (compress ? s.fx.compress : s.fx.reverb);
+        l.setText(fxText(label, now));
+        box.addView(l, new LinearLayout.LayoutParams(dp(118), ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(100);
+        sb.setProgress((int) Math.round(now * 100));
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
+                if (!user) return;
+                if (s.fx == null) s.fx = new LaneFx(rate);
+                if (compress) s.fx.compress = p / 100.0; else s.fx.reverb = p / 100.0;
+                l.setText(fxText(label, p / 100.0));
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) { save(); }
+        });
+        box.addView(sb, new LinearLayout.LayoutParams(0, dp(36), 1));
+        return box;
+    }
+
+    private static String fxText(String label, double v) { return label + (v <= 0 ? "  off" : "  " + Math.round(v * 100)); }
 
     private static String dbText(double db) {
         if (db <= -100) return "silent";

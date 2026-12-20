@@ -137,7 +137,11 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 7. **Mix** (0.21): "Mix" button opens one row per lane with a volume slider (-30..+12 dB, far left = silent; tap
    the number to reset); live while playing, applies while singing, saved per song. Each lane's effects go on
    its mixer row.
-8. **Effects** (next; owner wants for vocals: compression, reverb, delay, phaser/flanger, pitch correction).
+8. **Effects** (owner's order, 2026-12-20: compression + reverb, then delay / phaser / flanger, then pitch
+   correction). 0.22: per-lane chain `LaneFx.java` (compressor: peak detector, one Amount = threshold -6..-30 dB +
+   ratio 1..6 + half make-up; reverb: Freeverb-style 8 combs + 4 allpasses, one Amount = wet + room). Mixer rows
+   got Compress and Reverb sliders (0 = off), live, saved per song. Lanes are now mixed lane by lane (clips, then
+   effects, then volume); reverb tails ring past a clip's end.
    Idea: pitch correction can snap to the key the FM-1 song is in (SLOOP track params ROOT / SCL), unverified. Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
