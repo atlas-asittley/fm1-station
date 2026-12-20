@@ -19,6 +19,16 @@ connected by one USB-C cable. The aim is speed from idea to finished song:
 
 Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
 
+## Decided: the phone arranges sound, the FM-1 writes notes (2026-12-20)
+
+The lanes hold **audio clips (WAV)**, not note data. Notes are written on the FM-1 (tactile; the owner passed on the
+browser simulator for that reason). Vocals are audio anyway, so the lanes must handle sound regardless. Song data
+plays two supporting roles: (1) the **return trip**: each set of clips keeps the firmware's song save beside it, so a
+part can go back to the FM-1 to be changed and re-recorded; (2) a possible **faster extractor** later: rendering a
+song's tracks with an open-source firmware's own engine makes the same WAV clips in seconds instead of real time.
+**A tune is a project on the phone that clips keep joining**: record the basic parts, later write fills or variations
+on the FM-1, record those into the same tune, and place them where needed.
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may
