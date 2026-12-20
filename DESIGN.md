@@ -90,7 +90,7 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 3. **Decide: render from the song data?** SLOOP's engine is open source (C, already built for the browser); built
    for Android it could render each track straight from the song, exact and with no recording. Only for firmwares
    whose engine is open source; recording stays the universal path.
-4. **Per-track passes** (0.11, `TrackPasses.java`, untested on hardware): one raw take; the add-on mutes all but
+4. **Per-track passes** (0.11, `TrackPasses.java`, WORKS on hardware: 4 clips from a 1-bar song): one raw take; the add-on mutes all but
    one track and presses PLAY, two plays of that track's own loop each, drums first (their hits measure the delay);
    each clip is cut from the SECOND play so it carries the tails of the first (seamless loop). Clips go to
    Music/FM1 Station/<tune>/, the song save to Download/FM1 Station/<tune>/. Silent tracks are skipped; tracks

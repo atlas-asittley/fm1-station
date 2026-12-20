@@ -45,7 +45,7 @@ Tested on the owner's FM-1 with SLOOP 2.8.5 on a Pixel (2026-12-20) unless marke
 7. **Engine**: GPL-3.0, C. The firmware's DSP is built to WebAssembly for the editor's preview
    (`docs/webapp/editor/sloop-preview.wasm`, `firmware/host/preview.c`, `tools/build_preview.py`); it plays the
    current loop, not the song order. Could likely be built for Android with the NDK instead: not tried.
-- **Separate tracks (0.11, untested on hardware)**: LIVE (cmd 77, 2.7+) op 1 plays / stops; per-track `MUTE` via
+- **Separate tracks (0.11, works on hardware 2026-12-20)**: LIVE (cmd 77, 2.7+) op 1 plays / stops; per-track `MUTE` via
   TRACK_PARAM; loop length per track = `LEN` steps × `DIV`. Sent as SysEx on the raw USB-MIDI OUT endpoint during
   the take (Android's MIDI service can't be used then); replies read off the same bulk IN as the clock.
 - Quirks: Android's MIDI service and the app's raw audio can't use the FM-1 at the same time (the app reads MIDI
