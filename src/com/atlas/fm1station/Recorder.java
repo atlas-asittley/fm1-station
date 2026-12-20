@@ -18,7 +18,33 @@ final class Recorder {
     interface Listener {
         void onLevel(float peak);           // 0..1, about 15 times a second
         void onError(String message);
-        void onDone(File wav, long frames, int rate);
+        void onDone(File wav, long frames, int rate, Timing timing);
+    }
+
+    /** The FM-1's MIDI clock heard during the take, stamped in audio frames (24 ticks a beat). */
+    static final class Timing {
+        boolean midiFound;
+        String midiError;
+        final java.util.ArrayList<Long> ticks = new java.util.ArrayList<>();
+        long start = -1, stop = -1;
+
+        synchronized void tick(long f) { ticks.add(f); }
+
+        /** Beats a minute from the ticks, or 0. */
+        synchronized double bpm(int rate) {
+            if (ticks.size() < 48) return 0;
+            double framesPerTick = (ticks.get(ticks.size() - 1) - ticks.get(0)) / (double) (ticks.size() - 1);
+            return framesPerTick <= 0 ? 0 : 60.0 * rate / (framesPerTick * 24);
+        }
+    }
+
+    // audio position for the MIDI thread: frames written, and when
+    private volatile long framesNow, framesAtNanos;
+    private int rateNow;
+
+    private long frameNow() {
+        long f = framesNow, t = framesAtNanos;
+        return f + (System.nanoTime() - t) * rateNow / 1_000_000_000L;
     }
 
     private volatile boolean running;
@@ -56,6 +82,11 @@ final class Recorder {
         }
         if (intf == null) { conn.close(); throw new IOException("Audio interface missing"); }
         int rate = spec.rate();
+        rateNow = rate;
+        framesNow = 0;
+        framesAtNanos = System.nanoTime();
+        Timing timing = new Timing();
+        Thread midi = null;
         long frames = 0;
         RandomAccessFile wav = new RandomAccessFile(out, "rw");
         wav.setLength(0);
@@ -67,6 +98,7 @@ final class Recorder {
                 byte[] data = {(byte) rate, (byte) (rate >> 8), (byte) (rate >> 16)};
                 conn.controlTransfer(0x22, 0x01, 0x0100, spec.ep, data, 3, 500);
             }
+            midi = startMidi(conn, dev, timing);
             int pkts = 8;
             long h = UsbIso.open(conn.getFileDescriptor(), spec.ep, spec.maxPacket, pkts, 8);
             if (h >= -4095L && h <= 0L) throw new IOException("USB stream failed (errno " + (-h) + ")");
@@ -83,6 +115,8 @@ final class Recorder {
                     int n = f * frameBytes;
                     wav.write(buf, 0, n);
                     frames += f;
+                    framesNow = frames;
+                    framesAtNanos = System.nanoTime();
                     // peak of the top two bytes of each sample (works for 16 and 24 bit)
                     for (int p = spec.subframe - 2; p < n; p += spec.subframe) {
                         int v = (buf[p] & 0xFF) | (buf[p + 1] << 8);
@@ -97,6 +131,7 @@ final class Recorder {
             }
         } finally {
             running = false;
+            if (midi != null) { try { midi.join(500); } catch (InterruptedException ignored) {} }
             if (zero != null) { try { conn.setInterface(zero); } catch (Exception ignored) {} }
             conn.releaseInterface(intf);
             UsbIso.reattach(conn.getFileDescriptor(), spec.iface);
@@ -104,7 +139,51 @@ final class Recorder {
             writeHeader(wav, spec.channels, rate, spec.subframe, frames * spec.subframe * spec.channels);
             wav.close();
         }
-        l.onDone(out, frames, rate);
+        l.onDone(out, frames, rate, timing);
+    }
+
+    /**
+     * Reads the FM-1's USB-MIDI straight off its bulk endpoint while the audio streams (Android's MIDI service
+     * can't share the device with the raw audio), keeping clock (F8), START (FA), CONTINUE (FB) and STOP (FC).
+     */
+    private Thread startMidi(UsbDeviceConnection conn, UsbDevice dev, Timing t) {
+        UsbInterface mi = null;
+        android.hardware.usb.UsbEndpoint in = null;
+        for (int i = 0; i < dev.getInterfaceCount() && in == null; i++) {
+            UsbInterface f = dev.getInterface(i);
+            if (f.getInterfaceClass() != 1 || f.getInterfaceSubclass() != 3) continue;
+            for (int e = 0; e < f.getEndpointCount(); e++) {
+                android.hardware.usb.UsbEndpoint ep = f.getEndpoint(e);
+                if (ep.getDirection() == android.hardware.usb.UsbConstants.USB_DIR_IN
+                        && ep.getType() == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK) { mi = f; in = ep; break; }
+            }
+        }
+        if (in == null) { t.midiError = "no MIDI port found"; return null; }
+        if (!conn.claimInterface(mi, true)) { t.midiError = "couldn't claim the MIDI port"; return null; }
+        t.midiFound = true;
+        final UsbInterface fi = mi;
+        final android.hardware.usb.UsbEndpoint ep = in;
+        Thread th = new Thread(() -> {
+            byte[] b = new byte[Math.max(64, ep.getMaxPacketSize())];
+            try {
+                while (running) {
+                    int n = conn.bulkTransfer(ep, b, b.length, 100);
+                    if (n <= 0) continue;
+                    long now = frameNow();
+                    for (int k = 0; k + 3 < n; k += 4) {
+                        int st = b[k + 1] & 0xFF;
+                        if (st == 0xF8) t.tick(now);
+                        else if (st == 0xFA || st == 0xFB) { if (t.start < 0) t.start = now; }
+                        else if (st == 0xFC) { if (t.stop < 0) t.stop = now; }
+                    }
+                }
+            } finally {
+                conn.releaseInterface(fi);
+                UsbIso.reattach(conn.getFileDescriptor(), fi.getId());
+            }
+        }, "fm1-midi");
+        th.start();
+        return th;
     }
 
     private static void writeHeader(RandomAccessFile f, int ch, int rate, int bytesPerSample, long dataLen) throws IOException {

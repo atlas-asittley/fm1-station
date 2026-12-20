@@ -468,12 +468,12 @@ public class MainActivity extends Activity {
 
             @Override public void onError(String message) { say("Recording stopped: " + message); ui.post(() -> resetRecUi()); }
 
-            @Override public void onDone(File wav, long frames, int rate) {
+            @Override public void onDone(File wav, long frames, int rate, Recorder.Timing t) {
                 String name = "FM-1 " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(new Date(recStart));
                 try {
                     if (frames > 0) {
                         Store.saveRecording(MainActivity.this, name, wav);
-                        say("Saved a " + (frames / rate) + " s recording.");
+                        say("Saved a " + (frames / rate) + " s recording.\n" + timingReport(t, rate));
                     } else say("Nothing came through from the FM-1.");
                 } catch (Exception e) {
                     say("Couldn't save the recording: " + msg(e));
@@ -482,6 +482,20 @@ public class MainActivity extends Activity {
                 ui.post(() -> { resetRecUi(); refreshLists(); });
             }
         });
+    }
+
+    /** What the beat-signal test heard, in plain words. */
+    private static String timingReport(Recorder.Timing t, int rate) {
+        if (!t.midiFound) return "Beat signal test: " + (t.midiError == null ? "no MIDI port" : t.midiError) + ".";
+        int n = t.ticks.size();
+        if (n == 0) return "Beat signal test: nothing heard. On the FM-1, turn on GLO, MIDI 3, CLOCK = OUT.";
+        StringBuilder sb = new StringBuilder("Beat signal test: heard it! ");
+        double bpm = t.bpm(rate);
+        if (bpm > 0) sb.append(String.format(Locale.US, "Tempo %.2f BPM. ", bpm));
+        sb.append(n).append(" ticks. ");
+        sb.append(t.start >= 0 ? String.format(Locale.US, "Song started at %.3f s.", t.start / (double) rate)
+                : "No start heard (press PLAY on the FM-1 after tapping Record).");
+        return sb.toString();
     }
 
     private void resetRecUi() {
