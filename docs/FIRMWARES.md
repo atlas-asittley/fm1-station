@@ -38,7 +38,10 @@ Tested on the owner's FM-1 with SLOOP 2.8.5 on a Pixel (2026-12-20) unless marke
    stopped.
 5. **What it's playing**: tempo via GET `BPM` (tested). Per-track length / step size: the parameters exist
    (`LEN`, `DIV` per track, TRACK_PARAM) — not used yet.
-6. **Solo / mute**: TRACK_MIX sets mute; solo mask is in TRACK's reply (v5). Not used yet.
+6. **Solo / mute**: per-track `MUTE` parameter via TRACK_PARAM (used by the test beat, 0.10, untested on hardware);
+   solo mask is in TRACK's reply (v5).
+- **Writing patterns**: DRUM_STEP (cmd 33) writes a drum step (lanes 0 KICK, 2 SNARE, 4 HAT…); `LEN` / `DIV` per track
+  via TRACK_PARAM. The app's "Load a test beat" uses these (0.10, untested on hardware).
 7. **Engine**: GPL-3.0, C. The firmware's DSP is built to WebAssembly for the editor's preview
    (`docs/webapp/editor/sloop-preview.wasm`, `firmware/host/preview.c`, `tools/build_preview.py`); it plays the
    current loop, not the song order. Could likely be built for Android with the NDK instead: not tried.

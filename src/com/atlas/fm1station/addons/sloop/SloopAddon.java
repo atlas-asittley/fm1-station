@@ -130,5 +130,62 @@ public final class SloopAddon implements Addon {
         return 0;
     }
 
+    @Override public boolean canLoadTestBeat() { return true; }
+
+    @Override public void loadTestBeat(Context ctx) throws IOException {
+        SloopLink l = SloopLink.open(ctx);
+        try {
+            SloopBackup.Info info = SloopBackup.info(l);
+            int len = -1, div = -1, mute = -1, div16 = -1;
+            for (int id = 0; id < info.pcount; id++) {        // track parameters by their DESC labels
+                int[] d = l.request(SloopLink.DESC, new int[]{0, id}, 500, 1);
+                int p = 9;
+                StringBuilder label = new StringBuilder();
+                while (p < d.length && d[p] != 0) label.append((char) d[p++]);
+                p++;
+                while (p < d.length && d[p] != 0) p++;
+                p++;
+                String lb = label.toString();
+                if (lb.equals("LEN") && len < 0) len = id;
+                else if (lb.equals("MUTE") && mute < 0) mute = id;
+                else if (lb.equals("DIV") && div < 0) {
+                    int min = v14(d, 3), k = 0;
+                    while (p < d.length) {
+                        StringBuilder n = new StringBuilder();
+                        while (p < d.length && d[p] != 0) n.append((char) d[p++]);
+                        p++;
+                        if (n.toString().equals("1/16")) { div16 = min + k; break; }
+                        k++;
+                    }
+                    div = id;
+                }
+            }
+            if (len < 0 || mute < 0 || div < 0 || div16 < 0) throw new IOException("This SLOOP version doesn't have the settings the test beat needs");
+            final int drums = 3;
+            setTrack(l, drums, len, 16);
+            setTrack(l, drums, div, div16);
+            setTrack(l, drums, mute, 0);
+            for (int t = 0; t < 3; t++) setTrack(l, t, mute, 1);
+            // lanes: 0 KICK, 2 SNARE, 4 HAT; level NORM (0), ratchet x1 (0)
+            for (int step = 0; step < 16; step++) {
+                int on = 0;
+                if (step % 4 == 0) on |= 1;
+                if (step == 4 || step == 12) on |= 1 << 2;
+                if (step % 2 == 0) on |= 1 << 4;
+                int[] q = new int[14];
+                q[0] = step;
+                q[1] = on & 0x7F; q[2] = (on >> 7) & 0x7F; q[3] = (on >> 14) & 0x03;
+                l.request(SloopLink.DRUM_STEP, q, 500, 1);
+            }
+        } finally {
+            l.close();
+        }
+    }
+
+    private static void setTrack(SloopLink l, int track, int id, int value) throws IOException {
+        int v = value + 8192;
+        l.request(SloopLink.TRACK_PARAM, new int[]{track, id, v & 0x7F, (v >> 7) & 0x7F}, 500, 1);
+    }
+
     private static int v14(int[] a, int at) { return (a[at] | (a[at + 1] << 7)) - 8192; }
 }

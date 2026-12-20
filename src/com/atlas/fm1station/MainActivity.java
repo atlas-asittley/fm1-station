@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
     private TextView updateText;
     private BroadcastReceiver installReceiver;
     private Updater.Release pending;
-    private Button saveBtn, openBtn, recBtn;
+    private Button saveBtn, openBtn, recBtn, testBtn;
     private ProgressBar progress;
     private View meterFill;
     private LinearLayout songList, recList;
@@ -206,6 +206,10 @@ public class MainActivity extends Activity {
         meterFill.setBackground(round(0xFF3DD68C, 6));
         meter.addView(meterFill, new LinearLayout.LayoutParams(0, dp(14)));
         rec.addView(meter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+        testBtn = button("Load a test beat onto the FM-1", BTN, TEXT);
+        testBtn.setTextSize(15);
+        testBtn.setOnClickListener(v -> confirmTestBeat());
+        rec.addView(testBtn, spaced(full()));
         recList = new LinearLayout(this);
         recList.setOrientation(LinearLayout.VERTICAL);
         rec.addView(recList, spaced(full()));
@@ -300,6 +304,8 @@ public class MainActivity extends Activity {
         saveBtn.setText(ok ? "Save song from FM-1" : "Saving songs isn't available for this firmware yet");
         saveBtn.setEnabled(ok && !busy);
         openBtn.setEnabled(ok && !busy);
+        testBtn.setVisibility(a != null && a.canLoadTestBeat() ? View.VISIBLE : View.GONE);
+        testBtn.setEnabled(!busy);
     }
 
     /** Which firmware, then the settings the app needs. Not while recording (the app owns the USB then). */
@@ -521,6 +527,36 @@ public class MainActivity extends Activity {
                 say("Couldn't put it on the FM-1: " + msg(e));
             } finally {
                 setBusy(false);
+            }
+        });
+    }
+
+    private void confirmTestBeat() {
+        if (busy || recorder.isRunning() || addon == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Load a test beat?")
+                .setMessage("A plain one-bar beat for checking recordings: kick on every beat, snare on 2 and 4, hi-hat on the 8ths. "
+                        + "It replaces the drum pattern and mutes the other tracks. Your current song is saved first, so you can put it back.")
+                .setPositiveButton("Load it", (d, w) -> loadTestBeat())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void loadTestBeat() {
+        final Addon a = addon;
+        setBusy(true);
+        say("Saving your current song first…");
+        worker.execute(() -> {
+            try {
+                String name = "Before test beat " + new SimpleDateFormat("MMM d yyyy h.mm a", Locale.US).format(new Date());
+                if (a.canSaveSongs()) Store.saveSong(this, name, a.saveSong(this, this::showProgress).toString());
+                a.loadTestBeat(this);
+                say("Test beat loaded. Your song was saved as \"" + name + "\". Press PLAY on the FM-1 to hear it.");
+            } catch (Exception e) {
+                say("Couldn't load the test beat: " + msg(e));
+            } finally {
+                setBusy(false);
+                ui.post(this::refreshLists);
             }
         });
     }

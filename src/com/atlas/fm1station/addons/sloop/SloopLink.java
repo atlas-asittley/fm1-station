@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
  * Blocking calls: use from a worker thread only.
  */
 public final class SloopLink {
-    static final int INFO = 1, GET = 2, SET = 3, DESC = 5, SMP_BEGIN = 11, SMP_WRITE = 12, SMP_END = 13, SMP_ERASE = 14,
+    static final int INFO = 1, GET = 2, SET = 3, DESC = 5, TRACK_MIX = 28, TRACK_PARAM = 31, DRUM_STEP = 33, SMP_BEGIN = 11, SMP_WRITE = 12, SMP_END = 13, SMP_ERASE = 14,
             BK_LIST = 34, BK_GET = 35, BK_PUT = 36;
     private static final int[] PUSH = {23, 24, 26, 32};
 
@@ -148,6 +148,10 @@ public final class SloopLink {
                 for (int k = 0; k < 5; k++) if (a[2 + k] != q[1 + k]) return false;
                 return a[0] == q[0];
             case BK_PUT:
+                return a.length > 1 && a[0] == q[0] && a[1] == q[1];
+            case TRACK_MIX: case DRUM_STEP:
+                return a.length > 0 && a[0] == q[0];
+            case TRACK_PARAM:
                 return a.length > 1 && a[0] == q[0] && a[1] == q[1];
             default:
                 return true;

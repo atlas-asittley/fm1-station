@@ -44,4 +44,10 @@ public interface Addon {
 
     /** The tempo the FM-1 is set to (BPM), or 0 when this firmware can't say. */
     double tempo(Context ctx);
+
+    /** Can put a plain test beat on the FM-1 (for checking recordings). */
+    boolean canLoadTestBeat();
+
+    /** Kick on every beat, snare on 2 and 4, hat on the 8ths, one bar; other tracks muted. Replaces the drum pattern. */
+    void loadTestBeat(Context ctx) throws IOException;
 }
