@@ -111,7 +111,19 @@ public class ArrangeActivity extends Activity {
         snapBtn = button("Snap: beat", BTN, TEXT);
         snapBtn.setOnClickListener(v -> cycleSnap());
         top.addView(snapBtn, btnLp());
+        Button help = button("?", BTN, ACCENT);
+        help.setTextSize(20);
+        help.setTypeface(Typeface.DEFAULT_BOLD);
+        help.setOnClickListener(v -> GestureHelp.show(this));
+        LinearLayout.LayoutParams hl = btnLp();
+        hl.width = dp(48);
+        top.addView(help, hl);
         root.addView(top);
+        android.content.SharedPreferences pr = getSharedPreferences("arrange", MODE_PRIVATE);
+        if (!pr.getBoolean("helpSeen", false)) {          // the first time, show how it works
+            pr.edit().putBoolean("helpSeen", true).apply();
+            ui.post(() -> GestureHelp.show(this));
+        }
 
         info = new TextView(this);
         info.setTextColor(DIM);
@@ -182,7 +194,7 @@ public class ArrangeActivity extends Activity {
             }
             ui.post(() -> {
                 info.setText(sources.isEmpty() ? "No clips in this tune." : String.format(Locale.US,
-                        "%d lanes · %s BPM. Two fingers: pinch to zoom, drag to scroll (or drag the bar numbers or the names). One finger on a clip: move it; tap it, then drag its ends.",
+                        "%d lanes · %s BPM. Tap ? for how it works.",
                         sources.size(), fmt(bpm)));
                 lanes.requestLayout();
                 lanes.invalidate();
