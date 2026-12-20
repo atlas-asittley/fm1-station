@@ -134,7 +134,11 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
    Owner 2026-12-20: "worked like a charm". 0.16: tap a lane name = mute/unmute (saved; muted lanes are silent in
    playback AND while singing); playback is routed explicitly to the headphones, skipping the FM-1 as an output, so
    the FM-1 can stay plugged in (routing untested with it plugged).
-7. **Effects.** Whether to build on an existing open-source audio engine is not decided; check what
+7. **Mix** (0.21): "Mix" button opens one row per lane with a volume slider (-30..+12 dB, far left = silent; tap
+   the number to reset); live while playing, applies while singing, saved per song. Each lane's effects go on
+   its mixer row.
+8. **Effects** (next; owner wants for vocals: compression, reverb, delay, phaser/flanger, pitch correction).
+   Idea: pitch correction can snap to the key the FM-1 song is in (SLOOP track params ROOT / SCL), unverified. Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
 ## Open questions

@@ -59,6 +59,7 @@ public class ArrangeActivity extends Activity {
         float[] l, r;         // samples
         double beats;         // its loop length
         boolean muted, solo;
+        volatile double gainDb;   // the lane's volume, 0 = as recorded
     }
 
     /** One placement of a clip on its lane. */
@@ -159,6 +160,9 @@ public class ArrangeActivity extends Activity {
         snapBtn = button("Snap: beat", BTN, TEXT);
         snapBtn.setOnClickListener(v -> cycleSnap());
         transport.addView(snapBtn, btnLp());
+        Button mixBtn = button("Mix", BTN, TEXT);
+        mixBtn.setOnClickListener(v -> showMixer());
+        top.addView(mixBtn, btnLp());
         fm1Btn = button("FM-1 ▾", BTN, TEXT);
         fm1Btn.setOnClickListener(v -> fm1Menu());
         top.addView(fm1Btn, btnLp());
@@ -355,6 +359,8 @@ public class ArrangeActivity extends Activity {
                 }
             }
             if (o.has("snap")) snap = o.getDouble("snap");
+            JSONObject gains = o.optJSONObject("gain");
+            if (gains != null) for (Source x : sources) if (gains.has(x.name)) x.gainDb = gains.optDouble(x.name, 0);
             JSONArray so = o.optJSONArray("solo");
             if (so != null) for (int i = 0; i < so.length(); i++)
                 for (Source x : sources) if (x.name.equals(so.optString(i))) x.solo = true;
@@ -384,6 +390,9 @@ public class ArrangeActivity extends Activity {
             JSONArray so = new JSONArray();
             for (Source x : sources) if (x.solo) so.put(x.name);
             o.put("solo", so);
+            JSONObject gains = new JSONObject();
+            for (Source x : sources) if (x.gainDb != 0) gains.put(x.name, x.gainDb);
+            o.put("gain", gains);
             JSONArray a = new JSONArray();
             for (Item x : items) {
                 JSONObject j = new JSONObject();
@@ -530,12 +539,13 @@ public class ArrangeActivity extends Activity {
             if (s1 <= frame || s0 >= frame + n) continue;
             long off = Math.round(x.offset * fpb);
             int len = s.l.length;
+            float g = (float) Math.pow(10, s.gainDb / 20);
             for (int i = 0; i < n; i++) {
                 long f = frame + i;
                 if (f < s0 || f >= s1) continue;
                 int k = (int) (((f - s0 + off) % len + len) % len);   // longer than the recording: it repeats
-                out[2 * i] += s.l[k];
-                out[2 * i + 1] += s.r[k];
+                out[2 * i] += s.l[k] * g;
+                out[2 * i + 1] += s.r[k] * g;
             }
         }
     }
@@ -614,6 +624,89 @@ public class ArrangeActivity extends Activity {
         }
         long[] m = marks.peekFirst();
         return (m[1] + (head - m[0])) / fpb;
+    }
+
+    // ---- the mixer: one row per lane ---------------------------------------------------------------
+
+    private static final double MIN_DB = -30, MAX_DB = 12;
+
+    private void showMixer() {
+        if (sources.isEmpty()) return;
+        android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setBackgroundColor(BG);
+        list.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText("Mix");
+        t.setTextColor(ACCENT);
+        t.setTextSize(20);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button play = button(playing ? "■ Stop" : "▶ Play", ACCENT, Color.BLACK);
+        play.setOnClickListener(v -> { if (playing) stop(); else play(); play.setText(playing ? "■ Stop" : "▶ Play"); });
+        head.addView(play, btnLp());
+        Button done = button("Done", BTN, TEXT);
+        done.setOnClickListener(v -> d.dismiss());
+        head.addView(done, btnLp());
+        list.addView(head);
+        TextView hint = new TextView(this);
+        hint.setText("Slide to set each track's volume; it changes while the song plays. Tap the number to reset it.");
+        hint.setTextColor(DIM);
+        hint.setTextSize(13);
+        hint.setPadding(0, dp(6), 0, dp(6));
+        list.addView(hint);
+        for (int i = 0; i < sources.size(); i++) {
+            final Source s = sources.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(8));
+            row.setBackground(roundBg(0xFF1C1F26));
+            LinearLayout line = new LinearLayout(this);
+            TextView name = new TextView(this);
+            name.setText(s.name + (s.muted ? "  (muted)" : ""));
+            name.setTextColor(LANE_COLORS[i % LANE_COLORS.length]);
+            name.setTextSize(15);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            line.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView val = new TextView(this);
+            val.setTextColor(TEXT);
+            val.setTextSize(15);
+            val.setText(dbText(s.gainDb));
+            line.addView(val);
+            row.addView(line);
+            android.widget.SeekBar sb = new android.widget.SeekBar(this);
+            sb.setMax((int) ((MAX_DB - MIN_DB) * 2));
+            sb.setProgress((int) Math.round((s.gainDb - MIN_DB) * 2));
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
+                    if (!user) return;
+                    s.gainDb = p == 0 ? -120 : MIN_DB + p / 2.0;    // all the way left: silent
+                    val.setText(dbText(s.gainDb));
+                }
+                @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
+                @Override public void onStopTrackingTouch(android.widget.SeekBar b) { save(); }
+            });
+            row.addView(sb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+            val.setOnClickListener(v -> { s.gainDb = 0; sb.setProgress((int) Math.round(-MIN_DB * 2)); val.setText(dbText(0)); save(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8);
+            list.addView(row, lp);
+        }
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(BG);
+        sv.addView(list);
+        d.setContentView(sv);
+        d.setOnDismissListener(x -> { save(); lanes.invalidate(); });
+        d.show();
+    }
+
+    private static String dbText(double db) {
+        if (db <= -100) return "silent";
+        if (Math.abs(db) < 0.01) return "0 dB";
+        return String.format(Locale.US, "%+.1f dB", db);
     }
 
     // ---- the FM-1: import new parts, put an import back ----------------------------------------------
