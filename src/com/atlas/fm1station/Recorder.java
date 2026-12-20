@@ -27,6 +27,9 @@ final class Recorder {
         String midiError;
         final java.util.ArrayList<Long> ticks = new java.util.ArrayList<>();
         long start = -1, stop = -1;
+        /** Every START (frame, index of the first tick after it) and STOP in the take: one per pass. */
+        final java.util.ArrayList<long[]> starts = new java.util.ArrayList<>();
+        final java.util.ArrayList<Long> stops = new java.util.ArrayList<>();
         /** Index in ticks of the first clock after START: beat 1 (MIDI: the sequencer starts on that tick). */
         int startTick = -1;
 
@@ -60,7 +63,19 @@ final class Recorder {
 
     boolean isRunning() { return running; }
 
-    void start(final UsbManager um, final UsbDevice dev, final File out, final Listener l) {
+    /** Runs on its own thread once the take is streaming; the take stops when it returns. */
+    interface Script { void run(Recorder r) throws Exception; }
+
+    private volatile Script script;
+    volatile String scriptError;
+
+    void start(final UsbManager um, final UsbDevice dev, final File out, final Listener l) { start(um, dev, out, l, null); }
+
+    void start(final UsbManager um, final UsbDevice dev, final File out, final Listener l, Script sc) {
+        script = sc;
+        scriptError = null;
+        midiConn = null;
+        midiOut = null;
         running = true;
         thread = new Thread(() -> {
             try {
@@ -94,6 +109,7 @@ final class Recorder {
         framesNow = 0;
         framesAtNanos = System.nanoTime();
         Timing timing = new Timing();
+        current = timing;
         timing.rateAsked = rate;
         timing.channels = spec.channels;
         timing.bytesPerSample = spec.subframe;
@@ -115,6 +131,14 @@ final class Recorder {
             int pkts = 8;
             long h = UsbIso.open(conn.getFileDescriptor(), spec.ep, spec.maxPacket, pkts, 8);
             if (h >= -4095L && h <= 0L) throw new IOException("USB stream failed (errno " + (-h) + ")");
+            final Script sc = script;
+            if (sc != null) {
+                new Thread(() -> {
+                    try { sc.run(this); }
+                    catch (Exception e) { scriptError = e.getMessage() == null ? e.toString() : e.getMessage(); }
+                    finally { running = false; }
+                }, "fm1-script").start();
+            }
             try {
                 byte[] buf = new byte[spec.maxPacket * pkts];
                 int frameBytes = spec.subframe * spec.channels;
@@ -144,6 +168,8 @@ final class Recorder {
             }
         } finally {
             running = false;
+            midiConn = null;
+            midiOut = null;
             timing.wallEnd = System.nanoTime();
             timing.framesTotal = frames;
             if (midi != null) { try { midi.join(500); } catch (InterruptedException ignored) {} }
@@ -175,6 +201,12 @@ final class Recorder {
         }
         if (in == null) { t.midiError = "no MIDI port found"; return null; }
         if (!conn.claimInterface(mi, true)) { t.midiError = "couldn't claim the MIDI port"; return null; }
+        for (int e = 0; e < mi.getEndpointCount(); e++) {
+            android.hardware.usb.UsbEndpoint ep = mi.getEndpoint(e);
+            if (ep.getDirection() == android.hardware.usb.UsbConstants.USB_DIR_OUT
+                    && ep.getType() == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK) midiOut = ep;
+        }
+        midiConn = conn;
         t.midiFound = true;
         final UsbInterface fi = mi;
         final android.hardware.usb.UsbEndpoint ep = in;
@@ -186,10 +218,17 @@ final class Recorder {
                     if (n <= 0) continue;
                     long now = frameNow();
                     for (int k = 0; k + 3 < n; k += 4) {
+                        int cin = b[k] & 0x0F;
                         int st = b[k + 1] & 0xFF;
                         if (st == 0xF8) t.tick(now);
-                        else if (st == 0xFA || st == 0xFB) { if (t.start < 0) { t.start = now; synchronized (t) { t.startTick = t.ticks.size(); } } }
-                        else if (st == 0xFC) { if (t.stop < 0) t.stop = now; }
+                        else if ((cin == 0xF || cin == 0x5) && (st == 0xFA || st == 0xFB)) {
+                            synchronized (t) {
+                                if (t.start < 0) { t.start = now; t.startTick = t.ticks.size(); }
+                                t.starts.add(new long[]{now, t.ticks.size()});
+                            }
+                        }
+                        else if ((cin == 0xF || cin == 0x5) && st == 0xFC) { synchronized (t) { if (t.stop < 0) t.stop = now; t.stops.add(now); } }
+                        if (cin >= 0x4 && cin <= 0x7) sysexIn(b, k, cin);
                     }
                 }
             } finally {
@@ -199,6 +238,67 @@ final class Recorder {
         }, "fm1-midi");
         th.start();
         return th;
+    }
+
+    // ---- talking to the firmware while recording (raw USB-MIDI, SysEx) --------------------------
+
+    private volatile UsbDeviceConnection midiConn;
+    private volatile android.hardware.usb.UsbEndpoint midiOut;
+    private final java.io.ByteArrayOutputStream sysexBuf = new java.io.ByteArrayOutputStream();
+    private final java.util.concurrent.LinkedBlockingQueue<byte[]> sysexReplies = new java.util.concurrent.LinkedBlockingQueue<>();
+
+    /** USB-MIDI packets with CIN 4..7 carry SysEx, 3 / 1 / 2 / 3 bytes each. */
+    private void sysexIn(byte[] b, int k, int cin) {
+        int n = cin == 0x4 ? 3 : cin == 0x5 ? 1 : cin == 0x6 ? 2 : 3;
+        for (int i = 0; i < n; i++) {
+            int x = b[k + 1 + i] & 0xFF;
+            if (x == 0xF0) sysexBuf.reset();
+            sysexBuf.write(x);
+            if (x == 0xF7) { sysexReplies.offer(sysexBuf.toByteArray()); sysexBuf.reset(); }
+        }
+    }
+
+    private volatile Timing current;
+
+    /** The timing of the take in progress. */
+    Timing timing() { return current; }
+
+    /** True once the take is streaming and the FM-1's MIDI port is ours. */
+    boolean canTalk() { return midiConn != null && midiOut != null; }
+
+    /** Current position in the take, in frames. */
+    long frames() { return frameNow(); }
+
+    /**
+     * Sends one SysEx frame (F0 … F7) and waits for a reply carrying the same command byte (index 4), as the
+     * firmware's editor protocols answer every request. Returns the reply, or null.
+     */
+    byte[] sysex(byte[] frame, int timeoutMs) {
+        UsbDeviceConnection c = midiConn;
+        android.hardware.usb.UsbEndpoint out = midiOut;
+        if (c == null || out == null) return null;
+        java.io.ByteArrayOutputStream pk = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < frame.length; i += 3) {
+            int left = frame.length - i;
+            int cin = left > 3 ? 0x4 : left == 1 ? 0x5 : left == 2 ? 0x6 : 0x7;
+            pk.write(cin);
+            for (int j = 0; j < 3; j++) pk.write(i + j < frame.length ? frame[i + j] : 0);
+        }
+        byte[] p = pk.toByteArray();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            sysexReplies.clear();
+            c.bulkTransfer(out, p, p.length, 200);
+            long end = System.currentTimeMillis() + timeoutMs;
+            for (;;) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) break;
+                byte[] r;
+                try { r = sysexReplies.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { return null; }
+                if (r == null) break;
+                if (r.length > 4 && frame.length > 4 && r[4] == frame[4]) return r;
+            }
+        }
+        return null;
     }
 
     private static void writeHeader(RandomAccessFile f, int ch, int rate, int bytesPerSample, long dataLen) throws IOException {

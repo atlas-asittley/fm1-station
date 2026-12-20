@@ -60,7 +60,7 @@ on the FM-1, record those into the same tune, and place them where needed.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.9)
+## How it is built now (0.11)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -90,7 +90,11 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 3. **Decide: render from the song data?** SLOOP's engine is open source (C, already built for the browser); built
    for Android it could render each track straight from the song, exact and with no recording. Only for firmwares
    whose engine is open source; recording stays the universal path.
-4. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
+4. **Per-track passes** (0.11, `TrackPasses.java`, untested on hardware): one raw take; the add-on mutes all but
+   one track and presses PLAY, two plays of that track's own loop each, drums first (their hits measure the delay);
+   each clip is cut from the SECOND play so it carries the tails of the first (seamless loop). Clips go to
+   Music/FM1 Station/<tune>/, the song save to Download/FM1 Station/<tune>/. Silent tracks are skipped; tracks
+   muted beforehand are skipped and left muted. Firmwares with no add-on support: by hand (not built).
 5. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
 6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.

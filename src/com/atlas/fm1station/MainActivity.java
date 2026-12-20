@@ -74,12 +74,16 @@ public class MainActivity extends Activity {
     private Button saveBtn, openBtn, recBtn, testBtn;
     private ProgressBar progress;
     private View meterFill;
-    private LinearLayout songList, recList;
+    private LinearLayout songList, recList, tuneList;
+    private Button tracksBtn;
+    private Runnable afterPermission;
 
     private final BroadcastReceiver permReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             UsbDevice d = i.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-            if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null) prepareAndRecord(d);
+            Runnable next = afterPermission;
+            afterPermission = null;
+            if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && d != null && next != null) next.run();
             else say("The phone didn't allow USB access, so I can't record. Tap Record again and choose Allow.");
         }
     };
@@ -189,6 +193,15 @@ public class MainActivity extends Activity {
         songList = new LinearLayout(this);
         songList.setOrientation(LinearLayout.VERTICAL);
         songs.addView(songList, spaced(full()));
+
+        // tunes
+        LinearLayout tunes = card(root, "Tunes", "Each FM-1 track recorded on its own, cut to its loop, ready for the lanes. A tune keeps collecting clips: record fills later into the same tune.");
+        tracksBtn = button("Record separate tracks", ACCENT, Color.BLACK);
+        tracksBtn.setOnClickListener(v -> askTune());
+        tunes.addView(tracksBtn, full());
+        tuneList = new LinearLayout(this);
+        tuneList.setOrientation(LinearLayout.VERTICAL);
+        tunes.addView(tuneList, spaced(full()));
 
         // recording
         LinearLayout rec = card(root, "Record", "Records the FM-1's sound straight off the cable, clean. Saved in Music, FM1 Station.");
@@ -305,6 +318,8 @@ public class MainActivity extends Activity {
         saveBtn.setEnabled(ok && !busy);
         openBtn.setEnabled(ok && !busy);
         testBtn.setVisibility(a != null && a.canLoadTestBeat() ? View.VISIBLE : View.GONE);
+        tracksBtn.setEnabled(!busy && !recorder.isRunning());
+        tracksBtn.setText(a == null || a.canLoadTestBeat() ? "Record separate tracks" : "Separate tracks: not available for this firmware yet");
         testBtn.setEnabled(!busy);
     }
 
@@ -367,6 +382,30 @@ public class MainActivity extends Activity {
     private void refreshLists() {
         fillList(songList, Store.songs(this), true);
         fillList(recList, Store.recordings(this), false);
+        fillTunes();
+    }
+
+    /** Clips grouped by tune, newest tune first. */
+    private void fillTunes() {
+        tuneList.removeAllViews();
+        List<Store.Item> clips = Store.tuneClips(this);
+        if (clips.isEmpty()) { tuneList.addView(text("No tunes yet.", 14, DIM)); return; }
+        java.util.LinkedHashMap<String, java.util.List<Store.Item>> byTune = new java.util.LinkedHashMap<>();
+        for (Store.Item it : clips) {
+            String t = it.dir.substring(Store.REC_DIR.length()).replaceAll("/$", "");
+            if (!byTune.containsKey(t)) byTune.put(t, new java.util.ArrayList<>());
+            byTune.get(t).add(it);
+        }
+        for (java.util.Map.Entry<String, java.util.List<Store.Item>> e : byTune.entrySet()) {
+            TextView h = text(e.getKey(), 18, ACCENT);
+            h.setTypeface(Typeface.DEFAULT_BOLD);
+            h.setPadding(0, dp(10), 0, 0);
+            tuneList.addView(h);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            fillList(box, e.getValue(), false);
+            tuneList.addView(box);
+        }
     }
 
     private void fillList(LinearLayout list, List<Store.Item> items, boolean songs) {
@@ -561,6 +600,87 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---- separate tracks -------------------------------------------------------------------------------
+
+    private void askTune() {
+        if (busy || recorder.isRunning()) return;
+        if (addon == null) { say("Plug the FM-1 in first."); return; }
+        EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        in.setText("Tune " + new SimpleDateFormat("MMM d yyyy h.mm a", Locale.US).format(new Date()));
+        in.selectAll();
+        new AlertDialog.Builder(this)
+                .setTitle("Name this tune")
+                .setMessage("The app saves the song, then plays the FM-1 once per track (twice round its loop each) with only that track on. Leave it alone till it's done.")
+                .setView(in)
+                .setPositiveButton("Start", (d, w) -> {
+                    UsbDevice dev = UsbAudio.find(usb);
+                    if (dev == null) { say("Plug the FM-1 in first."); return; }
+                    String tune = cleanName(in.getText().toString());
+                    withPermission(dev, () -> recordTracks(dev, tune));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void recordTracks(UsbDevice dev, String tune) {
+        final Addon a = addon;
+        setBusy(true);
+        say("Saving the song with the tune…");
+        worker.execute(() -> {
+            try {
+                if (a.canSaveSongs()) Store.saveSong(this, tune + " song", a.saveSong(this, this::showProgress).toString(), Store.tuneDir(Store.SONG_DIR, tune));
+                Addon.Track[] tracks = a.tracks(this);
+                double bpm = a.tempo(this);
+                if (tracks == null || bpm <= 0) throw new java.io.IOException("The FM-1 didn't say its tracks and tempo");
+                setBusy(false);
+                ui.post(() -> startTrackPasses(dev, tune, a, tracks, bpm));
+            } catch (Exception e) {
+                say("Couldn't start: " + msg(e));
+                setBusy(false);
+            }
+        });
+    }
+
+    private void startTrackPasses(UsbDevice dev, String tune, Addon a, Addon.Track[] tracks, double bpm) {
+        stopPlayer();
+        File tmp = new File(getCacheDir(), "take.wav");
+        final int rateGuess = 48000;
+        final TrackPasses[] tp = new TrackPasses[1];
+        recStart = System.currentTimeMillis();
+        recBtn.setText("■ Stop");
+        recBtn.setBackground(round(0xFF7A1E22, 12));
+        tracksBtn.setEnabled(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Recorder.Listener l = new Recorder.Listener() {
+            @Override public void onLevel(float peak) { levelUi(peak); }
+
+            @Override public void onError(String message) { say("Stopped: " + message); ui.post(() -> resetRecUi()); }
+
+            @Override public void onDone(File wav, long frames, int rate, Recorder.Timing t) {
+                try {
+                    if (recorder.scriptError != null && !"Stopped".equals(recorder.scriptError)) say("Problem: " + recorder.scriptError);
+                    long[] measured = {Long.MIN_VALUE};
+                    List<TrackPasses.Result> res = tp[0].cut(wav, rate, frames, getCacheDir(), prefs().getLong("shift2", 0), measured);
+                    if (measured[0] != Long.MIN_VALUE) prefs().edit().putLong("shift2", measured[0]).apply();
+                    String dir = Store.tuneDir(Store.REC_DIR, tune);
+                    for (TrackPasses.Result r : res) {
+                        String bars = r.bars == Math.rint(r.bars) ? String.valueOf((long) r.bars) : String.format(Locale.US, "%.2f", r.bars);
+                        Store.saveRecording(MainActivity.this, String.format(Locale.US, "%s · %d BPM · %s bar%s", r.track.name, Math.round(bpm), bars, r.bars == 1 ? "" : "s"), r.clip, dir);
+                        r.clip.delete();
+                    }
+                    say(res.isEmpty() ? "No track clips came out (did the FM-1 play?)." : "Tune \"" + tune + "\": " + res.size() + " track clip" + (res.size() == 1 ? "" : "s") + " saved. Tap Loop on each to check.");
+                } catch (Exception e) {
+                    say("Couldn't cut the tracks: " + msg(e));
+                }
+                wav.delete();
+                ui.post(() -> { resetRecUi(); refreshLists(); });
+            }
+        };
+        tp[0] = new TrackPasses(a, tracks, bpm, rateGuess, what -> say(what));
+        recorder.start(usb, dev, tmp, l, tp[0]);
+    }
+
     // ---- recording -----------------------------------------------------------------------
 
     private void toggleRecord() {
@@ -568,7 +688,12 @@ public class MainActivity extends Activity {
         if (busy) { say("Wait for the song transfer to finish first."); return; }
         UsbDevice d = UsbAudio.find(usb);
         if (d == null) { say("Plug the FM-1 into the phone first."); return; }
-        if (usb.hasPermission(d)) { prepareAndRecord(d); return; }
+        withPermission(d, () -> prepareAndRecord(d));
+    }
+
+    private void withPermission(UsbDevice d, Runnable r) {
+        if (usb.hasPermission(d)) { r.run(); return; }
+        afterPermission = r;
         Intent i = new Intent(ACTION_PERM).setPackage(getPackageName());
         PendingIntent pi = PendingIntent.getBroadcast(this, 0, i, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         usb.requestPermission(d, pi);
@@ -593,7 +718,9 @@ public class MainActivity extends Activity {
         recBtn.setBackground(round(0xFF7A1E22, 12));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         recorder.start(usb, d, tmp, new Recorder.Listener() {
-            @Override public void onLevel(float peak) {
+            @Override public void onLevel(float peak) { levelUi(peak); }
+
+            void unused(float peak) {
                 ui.post(() -> {
                     View parent = (View) meterFill.getParent();
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) meterFill.getLayoutParams();
@@ -691,7 +818,20 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    private void levelUi(float peak) {
+        ui.post(() -> {
+            View parent = (View) meterFill.getParent();
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) meterFill.getLayoutParams();
+            lp.width = (int) (parent.getWidth() * Math.min(1f, peak));
+            meterFill.setLayoutParams(lp);
+            meterFill.setBackground(round(peak > 0.98f ? RED : 0xFF3DD68C, 6));
+            long s = (System.currentTimeMillis() - recStart) / 1000;
+            recTime.setText(String.format(Locale.US, "%d:%02d", s / 60, s % 60));
+        });
+    }
+
     private void resetRecUi() {
+        tracksBtn.setEnabled(true);
         recBtn.setEnabled(true);
         recBtn.setText("● Record");
         recBtn.setBackground(round(RED, 12));

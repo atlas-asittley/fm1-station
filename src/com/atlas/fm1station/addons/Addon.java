@@ -50,4 +50,27 @@ public interface Addon {
 
     /** Kick on every beat, snare on 2 and 4, hat on the 8ths, one bar; other tracks muted. Replaces the drum pattern. */
     void loadTestBeat(Context ctx) throws IOException;
+
+    // ---- separate tracks: one pass per track, run by the app while it records ----------------------------
+
+    /** One of the firmware's tracks as it is now. */
+    final class Track {
+        public final int index;
+        public final String name;
+        public final double loopBeats;   // the track's own pattern length
+        public final boolean muted;
+
+        public Track(int index, String name, double loopBeats, boolean muted) {
+            this.index = index; this.name = name; this.loopBeats = loopBeats; this.muted = muted;
+        }
+    }
+
+    /** The tracks and their loop lengths, or null when this firmware can't say (then: by hand). Over Android MIDI. */
+    Track[] tracks(Context ctx);
+
+    /** The SysEx frame that mutes / unmutes a track (sent over the raw USB-MIDI while recording). */
+    byte[] muteFrame(int track, boolean mute);
+
+    /** The SysEx frame that starts / stops the FM-1. */
+    byte[] playFrame(boolean play);
 }

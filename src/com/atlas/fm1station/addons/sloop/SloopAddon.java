@@ -182,6 +182,87 @@ public final class SloopAddon implements Addon {
         }
     }
 
+    // ---- separate tracks ------------------------------------------------------------------------------
+
+    private int muteId = -1;
+
+    /** Beats in one step for each DIV name (core.h div_units). */
+    private static double stepBeats(String div) {
+        switch (div) {
+            case "1/4": return 1;
+            case "1/8": return 0.5;
+            case "1/16": return 0.25;
+            case "1/32": return 0.125;
+            case "8T": return 1.0 / 3;
+            case "16T": return 1.0 / 6;
+            case "1/2": return 2;
+            case "1BAR": return 4;
+            case "2BAR": return 8;
+            default: return 0.25;
+        }
+    }
+
+    @Override public Track[] tracks(Context ctx) {
+        SloopLink l = null;
+        try {
+            l = SloopLink.open(ctx);
+            SloopBackup.Info info = SloopBackup.info(l);
+            int len = -1, div = -1, mute = -1;
+            java.util.List<String> divNames = new ArrayList<>();
+            int divMin = 0;
+            for (int id = 0; id < info.pcount; id++) {
+                int[] d = l.request(SloopLink.DESC, new int[]{0, id}, 500, 1);
+                int p = 9;
+                StringBuilder label = new StringBuilder();
+                while (p < d.length && d[p] != 0) label.append((char) d[p++]);
+                p++;
+                while (p < d.length && d[p] != 0) p++;
+                p++;
+                String lb = label.toString();
+                if (lb.equals("LEN") && len < 0) len = id;
+                else if (lb.equals("MUTE") && mute < 0) mute = id;
+                else if (lb.equals("DIV") && div < 0) {
+                    div = id;
+                    divMin = v14(d, 3);
+                    while (p < d.length) {
+                        StringBuilder n = new StringBuilder();
+                        while (p < d.length && d[p] != 0) n.append((char) d[p++]);
+                        p++;
+                        divNames.add(n.toString());
+                    }
+                }
+            }
+            if (len < 0 || div < 0 || mute < 0) return null;
+            muteId = mute;
+            String[] names = {"Track 1", "Track 2", "Track 3", "Drums"};
+            Track[] out = new Track[4];
+            for (int t = 0; t < 4; t++) {
+                int steps = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, len}, 500, 1), 2);
+                int dv = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, div}, 500, 1), 2) - divMin;
+                int m = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, mute}, 500, 1), 2);
+                String dn = dv >= 0 && dv < divNames.size() ? divNames.get(dv) : "1/16";
+                out[t] = new Track(t, names[t], steps * stepBeats(dn), m != 0);
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (l != null) l.close();
+        }
+    }
+
+    @Override public byte[] muteFrame(int track, boolean mute) {
+        if (muteId < 0) return null;
+        int v = (mute ? 1 : 0) + 8192;
+        return new byte[]{(byte) 0xF0, 0x7D, 0x46, 0x4C, (byte) SloopLink.TRACK_PARAM, (byte) track, (byte) muteId,
+                (byte) (v & 0x7F), (byte) ((v >> 7) & 0x7F), (byte) 0xF7};
+    }
+
+    /** LIVE (cmd 77, SLOOP 2.7) op 1: PLAY 1 play / 0 stop. */
+    @Override public byte[] playFrame(boolean play) {
+        return new byte[]{(byte) 0xF0, 0x7D, 0x46, 0x4C, 77, 1, (byte) (play ? 1 : 0), (byte) 0xF7};
+    }
+
     private static void setTrack(SloopLink l, int track, int id, int value) throws IOException {
         int v = value + 8192;
         l.request(SloopLink.TRACK_PARAM, new int[]{track, id, v & 0x7F, (v >> 7) & 0x7F}, 500, 1);

@@ -28,17 +28,20 @@ final class Store {
     static final class Item {
         Uri uri;
         String name;
+        String dir;
         long modified;   // seconds
         long size;
     }
 
     private Store() {}
 
-    static Uri saveSong(Context ctx, String name, String json) throws IOException {
+    static Uri saveSong(Context ctx, String name, String json) throws IOException { return saveSong(ctx, name, json, SONG_DIR); }
+
+    static Uri saveSong(Context ctx, String name, String json, String dir) throws IOException {
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name + ".json");
         v.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, SONG_DIR);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
         ContentResolver cr = ctx.getContentResolver();
         Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         if (uri == null) throw new IOException("Couldn't create the song file");
@@ -49,11 +52,16 @@ final class Store {
         return uri;
     }
 
-    static Uri saveRecording(Context ctx, String name, File wav) throws IOException {
+    static Uri saveRecording(Context ctx, String name, File wav) throws IOException { return saveRecording(ctx, name, wav, REC_DIR); }
+
+    /** A tune's folder: its clips go in Music/FM1 Station/<tune>/, its song save in Download/FM1 Station/<tune>/. */
+    static String tuneDir(String root, String tune) { return root + tune + "/"; }
+
+    static Uri saveRecording(Context ctx, String name, File wav, String dir) throws IOException {
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name + ".wav");
         v.put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, REC_DIR);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
         ContentResolver cr = ctx.getContentResolver();
         Uri uri = cr.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v);
@@ -73,6 +81,35 @@ final class Store {
     static List<Item> songs(Context ctx) { return list(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, SONG_DIR); }
 
     static List<Item> recordings(Context ctx) { return list(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, REC_DIR); }
+
+    /** Clips in tune folders under Music/FM1 Station/, newest first; Item.dir says which tune. */
+    static List<Item> tuneClips(Context ctx) {
+        List<Item> all = listLike(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, REC_DIR + "%");
+        List<Item> out = new ArrayList<>();
+        for (Item it : all) if (it.dir != null && !it.dir.equals(REC_DIR) && it.dir.startsWith(REC_DIR)) out.add(it);
+        return out;
+    }
+
+    private static List<Item> listLike(Context ctx, Uri table, String like) {
+        List<Item> out = new ArrayList<>();
+        String[] cols = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.RELATIVE_PATH};
+        try (Cursor c = ctx.getContentResolver().query(table, cols, MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                new String[]{like}, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (c == null) return out;
+            while (c.moveToNext()) {
+                Item it = new Item();
+                it.uri = Uri.withAppendedPath(table, Long.toString(c.getLong(0)));
+                it.name = c.getString(1);
+                it.modified = c.getLong(2);
+                it.size = c.getLong(3);
+                it.dir = c.getString(4);
+                out.add(it);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
 
     private static List<Item> list(Context ctx, Uri table, String dir) {
         List<Item> out = new ArrayList<>();
