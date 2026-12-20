@@ -581,10 +581,10 @@ public class MainActivity extends Activity {
                             clip.delete();
                             say(String.format(Locale.US, "Saved a clip cut to %d bar%s at %.2f BPM. Timing correction %+.1f ms (%s). Tap Loop to check the cut.",
                                     cut.bars, cut.bars == 1 ? "" : "s", cut.bpm, d * 1000.0 / rate,
-                                    cut.measured ? "measured from this take" : "from the last take with clear hits"));
+                                    cut.measured ? "measured from this take" : "from the last take with clear hits") + diagnostics(t, rate));
                         } else {
                             Store.saveRecording(MainActivity.this, name, wav);
-                            say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate));
+                            say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate) + diagnostics(t, rate));
                         }
                     } else say("Nothing came through from the FM-1.");
                 } catch (Exception e) {
@@ -594,6 +594,24 @@ public class MainActivity extends Activity {
                 ui.post(() -> { resetRecUi(); refreshLists(); });
             }
         });
+    }
+
+    /** Three clocks compared: the phone's, the audio samples', the FM-1's beat signal. */
+    private static String diagnostics(Recorder.Timing t, int rate) {
+        double wall = (t.wallEnd - t.wallStart) / 1e9;
+        StringBuilder sb = new StringBuilder("\n\nDiagnostics: ");
+        sb.append(String.format(Locale.US, "%.2f s by the phone's clock; %d audio frames = %.0f a second (asked %d; offered %s; %d ch, %d bit). ",
+                wall, t.framesTotal, wall > 0 ? t.framesTotal / wall : 0, t.rateAsked, t.rates, t.channels, t.bytesPerSample * 8));
+        synchronized (t) {
+            int n = t.tickNanos.size();
+            if (n >= 2) {
+                double span = (t.tickNanos.get(n - 1) - t.tickNanos.get(0)) / 1e9;
+                sb.append(String.format(Locale.US, "%d ticks over %.2f s = %.2f BPM by the phone's clock; ", n, span, span > 0 ? (n - 1) / 24.0 / span * 60 : 0));
+                long f = t.ticks.get(n - 1) - t.ticks.get(0);
+                sb.append(String.format(Locale.US, "%.2f BPM by audio frames.", f > 0 ? (n - 1) / 24.0 / (f / (double) rate) * 60 : 0));
+            } else sb.append(n).append(" ticks.");
+        }
+        return sb.toString();
     }
 
     /** What the beat-signal test heard, in plain words. */

@@ -30,7 +30,13 @@ final class Recorder {
         /** Index in ticks of the first clock after START: beat 1 (MIDI: the sequencer starts on that tick). */
         int startTick = -1;
 
-        synchronized void tick(long f) { ticks.add(f); }
+        /** Diagnostics: the phone's clock at each tick, and over the whole take. */
+        final java.util.ArrayList<Long> tickNanos = new java.util.ArrayList<>();
+        long wallStart, wallEnd, framesTotal;
+        int rateAsked, channels, bytesPerSample;
+        String rates = "";
+
+        synchronized void tick(long f) { ticks.add(f); tickNanos.add(System.nanoTime()); }
 
         /** Beats a minute from the ticks, or 0. */
         synchronized double bpm(int rate) {
@@ -88,6 +94,10 @@ final class Recorder {
         framesNow = 0;
         framesAtNanos = System.nanoTime();
         Timing timing = new Timing();
+        timing.rateAsked = rate;
+        timing.channels = spec.channels;
+        timing.bytesPerSample = spec.subframe;
+        timing.rates = spec.rates.toString();
         Thread midi = null;
         long frames = 0;
         RandomAccessFile wav = new RandomAccessFile(out, "rw");
@@ -101,6 +111,7 @@ final class Recorder {
                 conn.controlTransfer(0x22, 0x01, 0x0100, spec.ep, data, 3, 500);
             }
             midi = startMidi(conn, dev, timing);
+            timing.wallStart = System.nanoTime();
             int pkts = 8;
             long h = UsbIso.open(conn.getFileDescriptor(), spec.ep, spec.maxPacket, pkts, 8);
             if (h >= -4095L && h <= 0L) throw new IOException("USB stream failed (errno " + (-h) + ")");
@@ -133,6 +144,8 @@ final class Recorder {
             }
         } finally {
             running = false;
+            timing.wallEnd = System.nanoTime();
+            timing.framesTotal = frames;
             if (midi != null) { try { midi.join(500); } catch (InterruptedException ignored) {} }
             if (zero != null) { try { conn.setInterface(zero); } catch (Exception ignored) {} }
             conn.releaseInterface(intf);
