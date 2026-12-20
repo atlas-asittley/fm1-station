@@ -75,7 +75,8 @@ public class ArrangeActivity extends Activity {
     private Item selected;
     private LanesView lanes;
     private TextView info;
-    private Button playBtn, snapBtn, copyBtn, delBtn;
+    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn;
+    private volatile VocalTake take;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
@@ -147,6 +148,9 @@ public class ArrangeActivity extends Activity {
         bottom.addView(copyBtn, btnLp());
         bottom.addView(delBtn, btnLp());
         bottom.addView(addBtn, btnLp());
+        singBtn = button("🎤 Sing", 0xFFE5484D, TEXT);
+        singBtn.setOnClickListener(v -> { if (take != null && take.isRunning()) take.stop(); else askSing(); });
+        bottom.addView(singBtn, btnLp());
         root.addView(bottom);
         setContentView(root);
         updateButtons();
@@ -157,6 +161,7 @@ public class ArrangeActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         stop();
+        if (take != null) take.stop();
         save();
     }
 
@@ -184,7 +189,8 @@ public class ArrangeActivity extends Activity {
                 if (!readWav(it, s)) continue;
                 sources.add(s);
             }
-            for (Source s : sources) s.beats = Math.max(0.25, Math.round(s.l.length / framesPerBeat() * 4) / 4.0);
+            for (Source s : sources) s.beats = s.name.startsWith("Vocal") ? s.l.length / framesPerBeat()
+                    : Math.max(0.25, Math.round(s.l.length / framesPerBeat() * 4) / 4.0);
             if (!loadArrangement()) {
                 for (int i = 0; i < sources.size(); i++) {
                     Item x = new Item();
@@ -208,6 +214,7 @@ public class ArrangeActivity extends Activity {
     private static int order(String name) {
         if (name.startsWith("Drums")) return 0;
         for (int t = 1; t <= 3; t++) if (name.startsWith("Track " + t)) return t;
+        if (name.startsWith("Vocal")) return 8;
         return 9;
     }
 
@@ -316,12 +323,12 @@ public class ArrangeActivity extends Activity {
     // ---- editing ------------------------------------------------------------------------------------
 
     private void cycleSnap() {
-        snap = snap == 4 ? 1 : snap == 1 ? 0.25 : 4;
+        snap = snap == 4 ? 1 : snap == 1 ? 0.25 : snap == 0.25 ? 0 : 4;
         snapBtn.setText("Snap: " + snapName());
         save();
     }
 
-    private String snapName() { return snap == 4 ? "bar" : snap == 1 ? "beat" : "¼ beat"; }
+    private String snapName() { return snap == 4 ? "bar" : snap == 1 ? "beat" : snap == 0.25 ? "¼ beat" : "off"; }
 
     private void copySelected() {
         if (selected == null) return;
@@ -376,6 +383,7 @@ public class ArrangeActivity extends Activity {
     // ---- playback -----------------------------------------------------------------------------------
 
     private void play() {
+        if (take != null && take.isRunning()) return;
         if (sources.isEmpty() || songBeats() <= playFrom) { playFrom = 0; }
         playing = true;
         playBtn.setText("■ Stop");
@@ -402,6 +410,26 @@ public class ArrangeActivity extends Activity {
         if (playBtn != null) playBtn.setText("▶ Play");
     }
 
+    /** Adds the arrangement's frames [frame, frame + n) into out (stereo). Edits while playing are heard. */
+    private void mix(long frame, float[] out, int n, List<Item> snapshot) {
+        double fpb = framesPerBeat();
+        synchronized (items) { snapshot.clear(); snapshot.addAll(items); }
+        for (Item x : snapshot) {
+            Source s = sources.get(x.lane);
+            long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
+            if (s1 <= frame || s0 >= frame + n) continue;
+            long off = Math.round(x.offset * fpb);
+            int len = s.l.length;
+            for (int i = 0; i < n; i++) {
+                long f = frame + i;
+                if (f < s0 || f >= s1) continue;
+                int k = (int) (((f - s0 + off) % len + len) % len);   // longer than the recording: it repeats
+                out[2 * i] += s.l[k];
+                out[2 * i + 1] += s.r[k];
+            }
+        }
+    }
+
     private void render(double fromBeat) {
         int ch = 2, block = 1024;
         int min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
@@ -421,22 +449,8 @@ public class ArrangeActivity extends Activity {
         long written = 0;
         try {
             while (playing && frame < end) {
-                synchronized (items) { snapshot.clear(); snapshot.addAll(items); }   // edits while playing are heard
                 java.util.Arrays.fill(out, 0);
-                for (Item x : snapshot) {
-                    Source s = sources.get(x.lane);
-                    long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
-                    if (s1 <= frame || s0 >= frame + block) continue;
-                    long off = Math.round(x.offset * fpb);
-                    int n = s.l.length;
-                    for (int i = 0; i < block; i++) {
-                        long f = frame + i;
-                        if (f < s0 || f >= s1) continue;
-                        int k = (int) (((f - s0 + off) % n + n) % n);   // longer than the recording: it repeats
-                        out[2 * i] += s.l[k];
-                        out[2 * i + 1] += s.r[k];
-                    }
-                }
+                mix(frame, out, block, snapshot);
                 for (int i = 0; i < out.length; i++) out[i] = Math.max(-1f, Math.min(1f, out[i]));
                 at.write(out, 0, out.length, AudioTrack.WRITE_BLOCKING);
                 frame += block;
@@ -456,6 +470,153 @@ public class ArrangeActivity extends Activity {
             try { at.stop(); } catch (Exception ignored) { }
             at.release();
             playing = false;
+        }
+    }
+
+    // ---- singing ------------------------------------------------------------------------------------
+
+    private static final int MIC_PERM = 41;
+    private Runnable afterMic;
+
+    private void withMic(Runnable r) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) { r.run(); return; }
+        afterMic = r;
+        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, MIC_PERM);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == MIC_PERM && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && afterMic != null) afterMic.run();
+        else if (code == MIC_PERM) info.setText("The app needs the microphone to record your voice.");
+        afterMic = null;
+    }
+
+    private void askSing() {
+        if (sources.isEmpty() || playing) return;
+        String key = VocalTake.outputKey(this);
+        Long c = VocalTake.correction(this, key);
+        String where = VocalTake.outputName(key);
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this);
+        if (c == null) {
+            b.setTitle("First, a timing check")
+             .setMessage("Listening on " + where + ". You'll hear 12 clicks: clap along with them (or say \"ta\"). "
+                     + "It measures the delay of these headphones once, so your singing lands in time. Clap firmly; stay near the phone.")
+             .setPositiveButton("Start the check", (d, w) -> withMic(() -> runCheck(key)))
+             .setNegativeButton("Cancel", null);
+        } else {
+            b.setTitle("Sing")
+             .setMessage("Listening on " + where + ". One bar of clicks counts you in, then the song plays from the white line"
+                     + " while the phone's microphone records. Tap Stop when you're done.")
+             .setPositiveButton("Start", (d, w) -> withMic(() -> runSing(key, c)))
+             .setNeutralButton("Redo timing check", (d, w) -> withMic(() -> runCheck(key)))
+             .setNegativeButton("Cancel", null);
+        }
+        b.show();
+    }
+
+    private void runCheck(String key) {
+        final VocalTake t = new VocalTake(this, rate);
+        take = t;
+        singBtn.setText("■ Stop");
+        info.setText("Clap along with the clicks…");
+        final long lead = rate / 2;
+        long beat = Math.round(rate * 60.0 / VocalTake.CHECK_BPM);
+        worker.execute(() -> {
+            t.run(VocalTake.clicks(rate, VocalTake.CHECK_BPM, VocalTake.CHECK_CLICKS, lead), 0,
+                    lead + beat * VocalTake.CHECK_CLICKS + rate, 0, null);
+            Long ns = t.error == null ? t.measureCheck(lead) : null;
+            ui.post(() -> {
+                singBtn.setText("🎤 Sing");
+                if (t.error != null) info.setText("The check didn't work: " + t.error);
+                else if (ns == null) info.setText("Couldn't hear enough claps. Try again, clapping firmly near the phone.");
+                else {
+                    VocalTake.saveCorrection(this, key, ns);
+                    info.setText(String.format(Locale.US, "Timing check done: %s is %d ms behind. Tap Sing to record.",
+                            VocalTake.outputName(key), Math.round(ns / 1e6)));
+                }
+            });
+        });
+    }
+
+    private void runSing(String key, long correctionNs) {
+        final VocalTake t = new VocalTake(this, rate);
+        take = t;
+        singBtn.setText("■ Stop");
+        final double fpb = framesPerBeat();
+        final long startFrame = Math.round(playFrom * fpb);
+        final long lead = Math.round(4 * fpb);                   // a bar of clicks to count in
+        final VocalTake.Source clicks = VocalTake.clicks(rate, bpm, 4, 0);
+        final List<Item> snap0 = new ArrayList<>();
+        final float[] tmp = new float[2048 * 2];
+        VocalTake.Source src = (frame, out, n) -> {
+            if (frame < lead) clicks.mix(frame, out, n);
+            long song = frame - lead + startFrame;
+            if (song + n > startFrame) {
+                java.util.Arrays.fill(tmp, 0, n * 2, 0);
+                mix(song, tmp, n, snap0);
+                for (int i = 0; i < n; i++) if (song + i >= startFrame) { out[2 * i] += tmp[2 * i]; out[2 * i + 1] += tmp[2 * i + 1]; }
+            }
+        };
+        final long songEnd = Math.round(songBeats() * fpb);
+        final long max = lead + Math.max(0, songEnd - startFrame) + rate * 2;
+        worker.execute(() -> {
+            final long[] lastUi = {0};
+            t.run(src, 0, max, correctionNs, pk -> {
+                long now = System.currentTimeMillis();
+                if (now - lastUi[0] < 150) return;
+                lastUi[0] = now;
+                int bars = (int) Math.min(12, pk * 24);
+                StringBuilder m = new StringBuilder("Recording · mic ");
+                for (int i = 0; i < 12; i++) m.append(i < bars ? '▮' : '▯');
+                ui.post(() -> info.setText(m.toString()));
+            });
+            if (t.error != null || t.mic == null) {
+                ui.post(() -> { singBtn.setText("🎤 Sing"); info.setText("The take didn't work: " + t.error); });
+                return;
+            }
+            // where the take sits in the song; drop what was sung during the count-in
+            long at = t.micStartsAtPlayFrame - lead + startFrame;
+            int skip = (int) Math.max(0, startFrame - at);
+            float[] v = skip >= t.mic.length ? new float[0] : java.util.Arrays.copyOfRange(t.mic, skip, t.mic.length);
+            long vStart = at + skip;
+            try {
+                if (v.length < rate / 2) throw new IllegalStateException("too short");
+                int num = 1;
+                for (Source s : sources) if (s.name.startsWith("Vocal")) num++;
+                String name = "Vocal " + num;
+                File f = new File(getCacheDir(), "vocal.wav");
+                writeMonoWav(f, v, rate);
+                Store.saveRecording(this, String.format(Locale.US, "%s · %s BPM", name, fmt(bpm)), f, Store.tuneDir(Store.REC_DIR, tune));
+                f.delete();
+                Source s = new Source();
+                s.name = name; s.l = v; s.r = v; s.beats = v.length / fpb;
+                Item x = new Item();
+                x.start = vStart / fpb; x.offset = 0; x.length = s.beats;
+                synchronized (items) {
+                    sources.add(s);
+                    x.lane = sources.size() - 1;
+                    items.add(x);
+                }
+                ui.post(() -> {
+                    singBtn.setText("🎤 Sing");
+                    selected = x;
+                    info.setText(name + " added on its own lane. Play it back from the top; Snap: off lets you nudge it freely.");
+                    changed();
+                });
+            } catch (Exception e) {
+                ui.post(() -> { singBtn.setText("🎤 Sing"); info.setText("Couldn't keep the take: " + e.getMessage()); });
+            }
+        });
+    }
+
+    private static void writeMonoWav(File f, float[] v, int rate) throws java.io.IOException {
+        try (java.io.DataOutputStream o = new java.io.DataOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(f)))) {
+            int data = v.length * 2;
+            o.writeBytes("RIFF"); o.writeInt(Integer.reverseBytes(36 + data)); o.writeBytes("WAVEfmt ");
+            o.writeInt(Integer.reverseBytes(16)); o.writeShort(Short.reverseBytes((short) 1)); o.writeShort(Short.reverseBytes((short) 1));
+            o.writeInt(Integer.reverseBytes(rate)); o.writeInt(Integer.reverseBytes(rate * 2));
+            o.writeShort(Short.reverseBytes((short) 2)); o.writeShort(Short.reverseBytes((short) 16));
+            o.writeBytes("data"); o.writeInt(Integer.reverseBytes(data));
+            for (float x : v) o.writeShort(Short.reverseBytes((short) Math.round(Math.max(-1f, Math.min(1f, x)) * 32767)));
         }
     }
 
@@ -493,7 +654,9 @@ public class ArrangeActivity extends Activity {
 
         double beatOf(float x) { return scrollBeats + (x - labelW) / pxPerBeat; }
 
-        double snapTo(double b) { return Math.round(b / snap) * snap; }
+        double snapTo(double b) { return snap <= 0 ? b : Math.round(b / snap) * snap; }
+
+        double minLen() { return snap > 0 ? snap : 0.05; }
 
         void reveal(Item x) {
             double visible = (getWidth() - labelW) / pxPerBeat;
@@ -668,18 +831,18 @@ public class ArrangeActivity extends Activity {
                     if (!dragged) return true;
                     double d = (x - downX) / pxPerBeat;
                     synchronized (items) {
-                        if (mode == MOVE) touched.start = Math.max(0, snapTo(origStart + d));
+                        if (mode == MOVE) touched.start = Math.max(0, origStart + snapTo(d));   // moves by whole steps
                         else if (mode == LEFT) {
-                            double ns = snapTo(origStart + d);
-                            ns = Math.min(ns, origStart + origLength - snap);
+                            double ns = origStart + snapTo(d);
+                            ns = Math.min(ns, origStart + origLength - minLen());
                             double moved = ns - origStart;
                             touched.start = ns;
                             touched.length = origLength - moved;
                             touched.offset = origOffset + moved;
                             if (touched.start < 0) { touched.offset -= touched.start; touched.length += touched.start; touched.start = 0; }
                         } else if (mode == RIGHT) {
-                            double ne = snapTo(origStart + origLength + d);
-                            touched.length = Math.max(snap, ne - origStart);
+                            double ne = origStart + origLength + snapTo(d);
+                            touched.length = Math.max(minLen(), ne - origStart);
                         }
                     }
                     if (mode == PAN || mode == RULER) scrollBeats = Math.max(0, origScroll - d);

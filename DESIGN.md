@@ -104,7 +104,13 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
    0.13 (owner: "looking pretty damn good"): lanes scroll up/down; two fingers pinch-zoom + scroll anywhere (one
    finger on full lanes grabbed clips); one finger on the bar ruler scrolls sideways, on the names column scrolls both.
    0.14: "?" button (top right) opens animated gesture help (GestureHelp.java: drawn loops, few words, no GIF files); shown once automatically.
-6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
+6. **Vocals** (0.15, `VocalTake.java`, untested): Bluetooth-first and phone-agnostic (owner has only Bluetooth;
+   wants it to work for other people and phones). The song plays in the headphones while the PHONE's built-in mic
+   records (never the headset mic). Placement = the player's and recorder's timestamps (monotonic clock) + a per-
+   headphones correction measured by a clap-along check (12 clicks at 75 BPM, median of the last 8; remembered per
+   output device). One bar of count-in clicks. Each take is a new "Vocal N" lane, placed off-grid; Snap: off for
+   nudging by hand. Sim: check measures 40-360 ms delays to the ms.
+7. **Effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
 ## Open questions
