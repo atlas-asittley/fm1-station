@@ -576,7 +576,7 @@ public class MainActivity extends Activity {
                 try {
                     if (frames > 0) {
                         Clips.Cut cut = Clips.plan(t, rate, frames, tempoHint);
-                        boolean refined = cut != null && Clips.refine(wav, cut, frames);
+                        boolean refined = cut != null && Clips.refine(wav, cut, frames, tempoHint > 0);
                         long d = 0;
                         if (cut != null) {
                             d = Clips.align(wav, cut, rate);
@@ -598,7 +598,7 @@ public class MainActivity extends Activity {
                                     cut.bars, cut.bars == 1 ? "" : "s", cut.bpm, d * 1000.0 / rate,
                                     cut.measured ? "measured from this take" : "from the last take with clear hits") + diagnostics(t, rate)
                                     + String.format(Locale.US, "\nTempo: FM-1 setting %s; bar length %s.", tempoHint > 0 ? String.format(Locale.US, "%.0f", tempoHint) : "unknown",
-                                    refined ? String.format(Locale.US, "measured from the sound (match %.2f)", cut.loopSimilarity) : "estimated (record two or more bars to measure it)"));
+                                    refined ? String.format(Locale.US, "measured from the sound (match %.2f)", cut.loopSimilarity) : "from the FM-1's tempo (play the loop at least twice to double-check it from the sound)"));
                         } else {
                             Store.saveRecording(MainActivity.this, name, wav);
                             say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate) + diagnostics(t, rate));

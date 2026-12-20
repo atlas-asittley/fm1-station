@@ -33,10 +33,11 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   USB audio streaming interface and reads isochronous packets itself (`jni/usbiso.c`). This means the app owns the
   USB device while recording: Android's MIDI service can't share it, so MIDI during a take is read straight off
   the USB-MIDI bulk endpoint too (`Recorder.startMidi`).
-- **Timing: the sound is the ruler.** On the owner's FM-1 (SLOOP 2.8.5, set to 90 BPM) the MIDI clock arrived at
-  ~101-110 BPM by the phone's own clock while the audio rate was right (47,985 frames/s): the clock's RATE can't be
-  trusted (cause not found; SLOOP's clkout code looks right on paper). So: START = rough downbeat; tempo from the
-  firmware add-on when it can say; exact bar length and downbeat measured from the audio itself.
+- **Timing: facts from the firmware first, the sound second, the clock's rate last.** Three early takes read the
+  clock at 101-110 BPM with the FM-1 believed at 90; a later take read 90.06-90.28 (unexplained: see
+  docs/FIRMWARES.md). So: START = rough downbeat; tempo from the firmware add-on when it can say; bar length checked
+  from the sound (about two plays needed); downbeat pinned by the take's own hits.
+- **Firmware knowledge goes in `docs/FIRMWARES.md`**, tested or not (say which), so a new firmware starts from facts.
 - **Separate tracks = one synced pass per soloed track** while a firmware only sends a stereo mix (SLOOP). A
   firmware that sends several channels (melodee: 4) gives them in one pass.
 - **Files live in ordinary phone folders** so other apps see them: songs in `Download/FM1 Station/`, recordings in
@@ -49,7 +50,7 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.8)
+## How it is built now (0.9)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -72,11 +73,16 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 
 ## Next
 
-1. **Confirm the cut on hardware** (Loop button), 0.8. Diagnostics line in the message (phone clock vs frames vs
-   ticks, before/after START) — use it to understand SLOOP's fast clock; maybe report upstream (ask the owner first).
-2. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
-3. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
-4. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
+1. **Confirm the cut on hardware** (Loop button). 0.8 gave 90.00 BPM and a +0.5 ms correction on a 2-play take;
+   0.9 lets the sound check run on two plays when the tempo is known.
+2. **Ask the firmware what it's playing** (SLOOP: each track's LEN / DIV), so one play is enough and loops aren't
+   assumed to be 4-beat bars; remember the measured delay per phone + FM-1 instead of needing hits in every take.
+3. **Decide: render from the song data?** SLOOP's engine is open source (C, already built for the browser); built
+   for Android it could render each track straight from the song, exact and with no recording. Only for firmwares
+   whose engine is open source; recording stays the universal path.
+4. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
+5. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
+6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
 ## Open questions

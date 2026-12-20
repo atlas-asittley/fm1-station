@@ -73,15 +73,19 @@ final class Clips {
 
     /**
      * The exact bar length from the sound: the take's first bar is compared with what follows it at every lag within
-     * 25 % of the estimate (coarse on a 16x-reduced copy, then sample by sample); where the pattern repeats best is
-     * one bar, or the pattern's own length when it is longer than a bar. Needs two bars of sound after the start.
+     * 2 % of the estimate when the firmware gave the tempo, else 25 % (coarse on a 16x-reduced copy, then sample by sample); where the pattern repeats best is
+     * one bar, or the pattern's own length when it is longer than a bar. Needs about two plays of the loop.
      */
-    static boolean refine(File wav, Cut c, long totalFrames) throws IOException {
+    static boolean refine(File wav, Cut c, long totalFrames, boolean tempoKnown) throws IOException {
         long est = Math.round(96 * c.framesPerTick);
-        long need = c.startFrame + 2 * Math.round(est * 1.25) + 64;
-        if (need > totalFrames) return false;
+        double range = tempoKnown ? 0.02 : 0.25;                 // a known tempo only needs checking
+        int L = (int) est, lo = (int) (est * (1 - range)), hi = (int) (est * (1 + range));
+        // compare the first 0.9 bar with what follows: needs (1 + range + 0.9) bars, so about two plays
+        int cmp = (int) (est * 0.9);
+        long need = c.startFrame + hi + cmp + 64;
+        if (need > Math.min(totalFrames, c.end + est / 8)) return false;
         float[] x = mono(wav, c.startFrame, (int) (need - c.startFrame));
-        int L = (int) est, lo = (int) (est * 0.75), hi = (int) (est * 1.25);
+        L = cmp;
         int D = 16;
         float[] y = new float[x.length / D];
         for (int i = 0; i < y.length; i++) { float sum = 0; for (int k = 0; k < D; k++) sum += Math.abs(x[i * D + k]); y[i] = sum; }
