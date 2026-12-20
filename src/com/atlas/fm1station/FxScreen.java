@@ -308,6 +308,17 @@ final class FxScreen {
         head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button play = button(host.isPlaying() ? "■ Stop" : "▶ Play", ACCENT, Color.BLACK);
         play.setOnClickListener(v -> { host.togglePlay(); play.setText(host.isPlaying() ? "■ Stop" : "▶ Play"); });
+        Handler h = new Handler(Looper.getMainLooper());     // follow the song: back to Play when it ends
+        Runnable follow = new Runnable() {
+            @Override public void run() {
+                play.setText(host.isPlaying() ? "■ Stop" : "▶ Play");
+                if (play.isAttachedToWindow()) h.postDelayed(this, 250);
+            }
+        };
+        play.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { h.post(follow); }
+            @Override public void onViewDetachedFromWindow(View v) { h.removeCallbacks(follow); }
+        });
         head.addView(play, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
         Button done = button("Done", BTN, TEXT);
         done.setOnClickListener(v -> d.dismiss());

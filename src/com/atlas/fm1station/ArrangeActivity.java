@@ -687,6 +687,13 @@ public class ArrangeActivity extends Activity {
         head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button play = button(playing ? "■ Stop" : "▶ Play", ACCENT, Color.BLACK);
         play.setOnClickListener(v -> { if (playing) stop(); else play(); play.setText(playing ? "■ Stop" : "▶ Play"); });
+        Runnable follow = new Runnable() {                    // back to Play when the song ends
+            @Override public void run() {
+                play.setText(playing ? "■ Stop" : "▶ Play");
+                if (d.isShowing()) ui.postDelayed(this, 250);
+            }
+        };
+        d.setOnShowListener(x -> ui.post(follow));
         head.addView(play, btnLp());
         Button done = button("Done", BTN, TEXT);
         done.setOnClickListener(v -> d.dismiss());
