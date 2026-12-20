@@ -121,9 +121,17 @@ final class FM1Import {
         if (songBpm > 0 && bpm > 0 && Math.abs(bpm - songBpm) > 0.01) {
             new AlertDialog.Builder(act).setTitle("Different tempo")
                     .setMessage(String.format(Locale.US, "This song is at %s BPM but the FM-1 is at %s BPM. "
-                            + "Parts at a different tempo won't line up with the rest. Set the FM-1 to %s first, or import anyway.",
+                            + "Parts at a different tempo won't line up with the rest. The app can set the FM-1 to %s first (the parts then play at the song's tempo).",
                             fmt(songBpm), fmt(bpm), fmt(songBpm)))
-                    .setPositiveButton("Import anyway", (d, w) -> run(dev, a, bpm))
+                    .setPositiveButton("Set FM-1 to " + fmt(songBpm) + " and import", (d, w) -> worker.execute(() -> {
+                        boolean ok = a.setTempo(act, songBpm);
+                        double now = a.tempo(act);
+                        ui.post(() -> {
+                            if (ok && Math.abs(now - songBpm) < 0.01) run(dev, a, now);
+                            else { out.say("Couldn't change the FM-1's tempo: set it to " + fmt(songBpm) + " on the FM-1, then import."); end(false); }
+                        });
+                    }))
+                    .setNeutralButton("Import anyway", (d, w) -> run(dev, a, bpm))
                     .setNegativeButton("Cancel", (d, w) -> end(false))
                     .setCancelable(false).show();
         } else run(dev, a, bpm);

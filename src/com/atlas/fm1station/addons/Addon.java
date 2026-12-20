@@ -45,6 +45,9 @@ public interface Addon {
     /** The tempo the FM-1 is set to (BPM), or 0 when this firmware can't say. */
     double tempo(Context ctx);
 
+    /** Sets the firmware's tempo; false if it can't. */
+    boolean setTempo(Context ctx, double bpm);
+
     /** Can put a plain test beat on the FM-1 (for checking recordings). */
     boolean canLoadTestBeat();
 

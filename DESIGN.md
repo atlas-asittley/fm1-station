@@ -40,6 +40,14 @@ on the FM-1, record those into the same tune, and place them where needed.
   import, which restores the FM-1 exactly as it was for those parts. Mixing tracks from different imports onto the
   FM-1 is not built (SLOOP can write single tracks; untested). Import warns if the FM-1's tempo differs from the song.
 
+- 0.18 (owner's asks): hold a lane name = SOLO (only soloed lanes play; saved). Hold a clip = add/remove it from a
+  multi-selection; with several selected, taps toggle, dragging one moves the group, "Copy N after" copies the group
+  as one block after its end (relative places kept). "Select all / none" button; then tap to leave some out.
+- Tempo across imports: a song has one tempo. Import compares the FM-1's tempo with the song's and offers "Set FM-1 to
+  <song BPM> and import" (SLOOP: SET global BPM, whole numbers) or import anyway. Time-stretching clips is not built.
+- Track count: SLOOP has 4 tracks (NTRK 4: 3 synth + drums; drums have 16 lanes/sounds). The owner mentioned "16
+  tracks" (2026-12-20); unclear what he saw. Imports and lanes don't assume 4 (lanes are unlimited).
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may

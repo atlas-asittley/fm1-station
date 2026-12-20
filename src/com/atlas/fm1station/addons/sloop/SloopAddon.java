@@ -130,6 +130,28 @@ public final class SloopAddon implements Addon {
         return 0;
     }
 
+    /** SLOOP's BPM is a whole number (40-240). */
+    @Override public boolean setTempo(Context ctx, double bpm) {
+        SloopLink l = null;
+        try {
+            l = SloopLink.open(ctx);
+            SloopBackup.Info info = SloopBackup.info(l);
+            for (int id = 0; id < info.gcount; id++) {
+                int[] d = l.request(SloopLink.DESC, new int[]{1, id}, 500, 1);
+                StringBuilder label = new StringBuilder();
+                for (int p = 9; p < d.length && d[p] != 0; p++) label.append((char) d[p]);
+                if (!"BPM".equals(label.toString())) continue;
+                int v = (int) Math.round(bpm) + 8192;
+                int[] r = l.request(SloopLink.SET, new int[]{1, id, v & 0x7F, (v >> 7) & 0x7F}, 500, 1);
+                return v14(r, 2) == Math.round(bpm);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (l != null) l.close();
+        }
+        return false;
+    }
+
     @Override public boolean canLoadTestBeat() { return true; }
 
     @Override public void loadTestBeat(Context ctx) throws IOException {

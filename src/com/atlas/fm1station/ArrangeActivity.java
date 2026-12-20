@@ -58,7 +58,7 @@ public class ArrangeActivity extends Activity {
         String name;          // e.g. "Drums", "Track 1 · E.PIANO"
         float[] l, r;         // samples
         double beats;         // its loop length
-        boolean muted;
+        boolean muted, solo;
     }
 
     /** One placement of a clip on its lane. */
@@ -73,10 +73,16 @@ public class ArrangeActivity extends Activity {
     private double bpm = 120;
     private int rate = 48000;
     private double snap = 1;            // beats
-    private Item selected;
+    private Item selected;                                   // the one clip whose ends can be dragged
+    private final java.util.LinkedHashSet<Item> sel = new java.util.LinkedHashSet<>();   // everything selected
+
+    private void syncSel() {
+        sel.retainAll(items);
+        selected = sel.size() == 1 ? sel.iterator().next() : null;
+    }
     private LanesView lanes;
     private TextView info;
-    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport;
+    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn;
     private FM1Import importer;
     private volatile VocalTake take;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -158,6 +164,9 @@ public class ArrangeActivity extends Activity {
         delBtn.setOnClickListener(v -> deleteSelected());
         Button addBtn = button("Back to start", BTN, TEXT);
         addBtn.setOnClickListener(v -> { playFrom = 0; playBeat = 0; lanes.scrollBeats = 0; lanes.invalidate(); });
+        allBtn = button("Select all", BTN, TEXT);
+        allBtn.setOnClickListener(v -> toggleSelectAll());
+        bottom.addView(allBtn, btnLp());
         bottom.addView(copyBtn, btnLp());
         bottom.addView(delBtn, btnLp());
         bottom.addView(addBtn, btnLp());
@@ -305,6 +314,9 @@ public class ArrangeActivity extends Activity {
                 }
             }
             if (o.has("snap")) snap = o.getDouble("snap");
+            JSONArray so = o.optJSONArray("solo");
+            if (so != null) for (int i = 0; i < so.length(); i++)
+                for (Source x : sources) if (x.name.equals(so.optString(i))) x.solo = true;
             JSONArray mu = o.optJSONArray("muted");
             if (mu != null) for (int i = 0; i < mu.length(); i++)
                 for (Source s : sources) if (s.name.equals(mu.optString(i))) s.muted = true;
@@ -328,6 +340,9 @@ public class ArrangeActivity extends Activity {
             JSONArray mu = new JSONArray();
             for (Source s : sources) if (s.muted) mu.put(s.name);
             o.put("muted", mu);
+            JSONArray so = new JSONArray();
+            for (Source x : sources) if (x.solo) so.put(x.name);
+            o.put("solo", so);
             JSONArray a = new JSONArray();
             for (Item x : items) {
                 JSONObject j = new JSONObject();
@@ -355,17 +370,34 @@ public class ArrangeActivity extends Activity {
 
     private String snapName() { return snap == 4 ? "bar" : snap == 1 ? "beat" : snap == 0.25 ? "¼ beat" : "off"; }
 
+    /** Copies everything selected as one block, right after the block's end, keeping their places relative to each other. */
     private void copySelected() {
-        if (selected == null) return;
-        Item x = new Item();
-        x.lane = selected.lane; x.offset = selected.offset; x.length = selected.length;
-        x.start = selected.start + selected.length;
+        syncSel();
+        if (sel.isEmpty()) return;
+        double a = Double.MAX_VALUE, b = 0;
+        for (Item x : sel) { a = Math.min(a, x.start); b = Math.max(b, x.start + x.length); }
+        double by = b - a;
+        List<Item> copies = new ArrayList<>();
         synchronized (items) {
-            pushRight(x.lane, x.start, x.length, null);
-            items.add(x);
+            java.util.Set<Integer> pushed = new java.util.HashSet<>();
+            for (Item x : sel) if (pushed.add(x.lane)) pushRight(x.lane, b, by, null);
+            for (Item x : sel) {
+                Item c = new Item();
+                c.lane = x.lane; c.offset = x.offset; c.length = x.length; c.start = x.start + by;
+                copies.add(c);
+            }
+            items.addAll(copies);
         }
-        selected = x;
-        lanes.reveal(x);
+        sel.clear();
+        sel.addAll(copies);
+        syncSel();
+        lanes.reveal(copies.get(copies.size() - 1));
+        changed();
+    }
+
+    private void toggleSelectAll() {
+        if (sel.size() == items.size() && !items.isEmpty()) sel.clear();
+        else { sel.clear(); sel.addAll(items); }
         changed();
     }
 
@@ -378,23 +410,28 @@ public class ArrangeActivity extends Activity {
     }
 
     private void deleteSelected() {
-        if (selected == null) return;
-        synchronized (items) { items.remove(selected); }
-        selected = null;
+        syncSel();
+        if (sel.isEmpty()) return;
+        synchronized (items) { items.removeAll(sel); }
+        sel.clear();
         changed();
     }
 
     private void changed() {
+        syncSel();
         updateButtons();
         lanes.invalidate();
         save();
     }
 
     private void updateButtons() {
-        copyBtn.setEnabled(selected != null);
-        delBtn.setEnabled(selected != null);
-        copyBtn.setAlpha(selected != null ? 1f : 0.4f);
-        delBtn.setAlpha(selected != null ? 1f : 0.4f);
+        boolean any = !sel.isEmpty();
+        copyBtn.setEnabled(any);
+        delBtn.setEnabled(any);
+        copyBtn.setAlpha(any ? 1f : 0.4f);
+        delBtn.setAlpha(any ? 1f : 0.4f);
+        copyBtn.setText(sel.size() > 1 ? "Copy " + sel.size() + " after" : "Copy after");
+        if (allBtn != null) allBtn.setText(sel.size() == items.size() && !items.isEmpty() ? "Select none" : "Select all");
     }
 
     private double framesPerBeat() { return rate * 60.0 / bpm; }
@@ -439,9 +476,11 @@ public class ArrangeActivity extends Activity {
     private void mix(long frame, float[] out, int n, List<Item> snapshot) {
         double fpb = framesPerBeat();
         synchronized (items) { snapshot.clear(); snapshot.addAll(items); }
+        boolean anySolo = false;
+        for (Source s : sources) if (s.solo) anySolo = true;
         for (Item x : snapshot) {
             Source s = sources.get(x.lane);
-            if (s.muted) continue;
+            if (s.muted || (anySolo && !s.solo)) continue;
             long s0 = Math.round(x.start * fpb), s1 = Math.round((x.start + x.length) * fpb);
             if (s1 <= frame || s0 >= frame + n) continue;
             long off = Math.round(x.offset * fpb);
@@ -545,6 +584,7 @@ public class ArrangeActivity extends Activity {
     private void reload() {
         final String msg = info.getText().toString();
         synchronized (items) { items.clear(); sources.clear(); }
+        sel.clear();
         selected = null;
         worker.execute(() -> {
             load();
@@ -713,7 +753,8 @@ public class ArrangeActivity extends Activity {
                 }
                 ui.post(() -> {
                     singBtn.setText("🎤 Sing");
-                    selected = x;
+                    sel.clear();
+                    sel.add(x);
                     info.setText(name + " added on its own lane. Play it back from the top; Snap: off lets you nudge it freely.");
                     changed();
                 });
@@ -758,7 +799,20 @@ public class ArrangeActivity extends Activity {
         private double origStart, origOffset, origLength, origScroll;
         private float origScrollY, origPx, dist0, midX0, midY0;
         private double anchorBeat;
-        private boolean dragged;
+        private boolean dragged, longFired;
+        private final java.util.Map<Item, Double> groupStarts = new java.util.HashMap<>();
+        private final Runnable longPress = () -> {
+            if (dragged || mode == TWO || mode == RULER || mode == NONE) return;
+            longFired = true;
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (downX < labelW) {                          // hold a name: solo / unsolo
+                int lane = laneAt(downY);
+                if (lane >= 0 && lane < sources.size()) sources.get(lane).solo = !sources.get(lane).solo;
+            } else if (touched != null && mode == MOVE) {  // hold a clip: add it to / take it from the selection
+                if (!sel.remove(touched)) sel.add(touched);
+            }
+            changed();
+        };
 
         LanesView(Context c) {
             super(c);
@@ -805,19 +859,22 @@ public class ArrangeActivity extends Activity {
                 p.setStrokeWidth(dp(1));
                 c.drawLine(0, y + laneH, w, y + laneH, p);
             }
+            boolean anySolo = false;
+            for (Source so : sources) if (so.solo) anySolo = true;
             // clips
             for (Item x : items) {
                 Source s = sources.get(x.lane);
-                int col = s.muted ? 0xFF555A66 : LANE_COLORS[x.lane % LANE_COLORS.length];
+                int col = (s.muted || (anySolo && !s.solo)) ? 0xFF555A66 : LANE_COLORS[x.lane % LANE_COLORS.length];
                 float top = yOf(x.lane) + dp(5), bot = top + laneH - dp(10);
                 float l = Math.max(labelW, xOf(x.start)), r = xOf(x.start + x.length);
                 if (r <= labelW || l >= w) continue;
                 RectF rc = new RectF(l + dp(1), top, r - dp(1), bot);
                 p.setStyle(Paint.Style.FILL);
-                p.setColor((col & 0x00FFFFFF) | (x == selected ? 0xEE000000 : 0x88000000));
+                boolean on = sel.contains(x);
+                p.setColor((col & 0x00FFFFFF) | (on ? 0xEE000000 : 0x88000000));
                 c.drawRoundRect(rc, dp(6), dp(6), p);
                 // waveform, repeating where the clip is longer than the recording
-                p.setColor(x == selected ? 0xFF111318 : 0xCC111318);
+                p.setColor(on ? 0xFF111318 : 0xCC111318);
                 p.setStrokeWidth(dp(1));
                 float mid = (top + bot) / 2, amp = (bot - top) / 2 - dp(4);
                 double fpb = framesPerBeat();
@@ -838,6 +895,13 @@ public class ArrangeActivity extends Activity {
                     float xx = xOf(x.start + b);
                     if (xx > labelW) c.drawLine(xx, top + dp(2), xx, bot - dp(2), p);
                 }
+                if (on && sel.size() > 1) {   // part of a group: a white outline
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(2));
+                    p.setColor(TEXT);
+                    c.drawRoundRect(rc, dp(6), dp(6), p);
+                    p.setStyle(Paint.Style.FILL);
+                }
                 if (x == selected) {   // end handles
                     p.setColor(TEXT);
                     c.drawRoundRect(new RectF(rc.left, top + dp(10), rc.left + dp(6), bot - dp(10)), dp(3), dp(3), p);
@@ -852,6 +916,24 @@ public class ArrangeActivity extends Activity {
             for (int i = 0; i < sources.size(); i++) {
                 float y = yOf(i);
                 boolean muted = sources.get(i).muted;
+                if (sources.get(i).solo) {
+                    String[] pp = sources.get(i).name.split(" · ", 2);
+                    p.setColor(LANE_COLORS[i % LANE_COLORS.length]);
+                    c.drawText(pp[0], dp(6), y + laneH / 2 - dp(2), p);
+                    p.setColor(0xFFF2D541);
+                    p.setTextSize(dp(11));
+                    p.setTypeface(Typeface.DEFAULT_BOLD);
+                    c.drawText("SOLO", dp(6), y + laneH / 2 + dp(14), p);
+                    p.setTypeface(Typeface.DEFAULT);
+                    p.setTextSize(dp(13));
+                    continue;
+                }
+                if (anySolo && !muted) {
+                    String[] pp = sources.get(i).name.split(" · ", 2);
+                    p.setColor(0xFF555A66);
+                    c.drawText(pp[0], dp(6), y + laneH / 2 + dp(5), p);
+                    continue;
+                }
                 p.setColor(muted ? 0xFF555A66 : LANE_COLORS[i % LANE_COLORS.length]);
                 String[] parts = sources.get(i).name.split(" · ", 2);
                 if (muted) {
@@ -904,7 +986,8 @@ public class ArrangeActivity extends Activity {
             float x = e.getX(), y = e.getY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
-                    downX = x; downY = y; dragged = false; touched = null;
+                    downX = x; downY = y; dragged = false; touched = null; longFired = false;
+                    removeCallbacks(longPress);
                     origScroll = scrollBeats;
                     origScrollY = scrollY;
                     getParent().requestDisallowInterceptTouchEvent(true);
@@ -924,10 +1007,13 @@ public class ArrangeActivity extends Activity {
                         }
                     }
                     if (touched != null) { origStart = touched.start; origOffset = touched.offset; origLength = touched.length; }
-                    getParent().requestDisallowInterceptTouchEvent(true);
+                    groupStarts.clear();
+                    for (Item it : sel) groupStarts.put(it, it.start);
+                    postDelayed(longPress, 450);
                     return true;
                 }
                 case MotionEvent.ACTION_POINTER_DOWN: {      // two fingers: zoom and scroll, never edit
+                    removeCallbacks(longPress);
                     if (e.getPointerCount() != 2) return true;
                     if (touched != null && dragged) synchronized (items) {
                         touched.start = origStart; touched.offset = origOffset; touched.length = origLength;
@@ -954,11 +1040,19 @@ public class ArrangeActivity extends Activity {
                         invalidate();
                         return true;
                     }
-                    if (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8)) dragged = true;
+                    if (longFired) return true;
+                    if (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8)) { dragged = true; removeCallbacks(longPress); }
                     if (!dragged) return true;
                     double d = (x - downX) / pxPerBeat;
                     synchronized (items) {
-                        if (mode == MOVE) touched.start = Math.max(0, origStart + snapTo(d));   // moves by whole steps
+                        if (mode == MOVE && sel.size() > 1 && sel.contains(touched)) {   // move the whole group together
+                            double step = snapTo(d);
+                            double minStart = Double.MAX_VALUE;
+                            for (double v : groupStarts.values()) minStart = Math.min(minStart, v);
+                            step = Math.max(step, -minStart);
+                            for (Item it : sel) { Double o = groupStarts.get(it); if (o != null) it.start = o + step; }
+                        }
+                        else if (mode == MOVE) touched.start = Math.max(0, origStart + snapTo(d));   // moves by whole steps
                         else if (mode == LEFT) {
                             double ns = origStart + snapTo(d);
                             ns = Math.min(ns, origStart + origLength - minLen());
@@ -978,7 +1072,9 @@ public class ArrangeActivity extends Activity {
                     return true;
                 }
                 case MotionEvent.ACTION_UP: {
+                    removeCallbacks(longPress);
                     if (mode == TWO) { mode = NONE; return true; }
+                    if (longFired) { mode = NONE; return true; }
                     if (!dragged && mode == PAN && downX < labelW && downY > rulerH) {   // tap a name: mute / unmute
                         int lane = laneAt(downY);
                         if (lane >= 0 && lane < sources.size()) sources.get(lane).muted = !sources.get(lane).muted;
@@ -988,16 +1084,20 @@ public class ArrangeActivity extends Activity {
                     }
                     if (!dragged) {
                         if (mode == RULER) { playFrom = Math.max(0, snapTo(beatOf(x))); if (!playing) playBeat = playFrom; }
-                        else selected = (touched != null && mode == MOVE && selected != touched) ? touched
-                                : (mode == LEFT || mode == RIGHT) ? selected : null;
-                    } else if (touched != null && mode != PAN && mode != RULER) {
-                        selected = touched;
+                        else if (mode == LEFT || mode == RIGHT) { /* tapped a handle: keep the selection */ }
+                        else if (touched != null && sel.size() > 1) { if (!sel.remove(touched)) sel.add(touched); }  // group: tap toggles
+                        else if (touched != null) { boolean was = sel.contains(touched); sel.clear(); if (!was) sel.add(touched); }
+                        else sel.clear();
+                    } else if (touched != null && mode != PAN && mode != RULER && !(sel.size() > 1 && sel.contains(touched))) {
+                        sel.clear();
+                        sel.add(touched);
                     }
                     mode = NONE;
                     changed();
                     return true;
                 }
                 case MotionEvent.ACTION_CANCEL:
+                    removeCallbacks(longPress);
                     mode = NONE;
                     return true;
             }

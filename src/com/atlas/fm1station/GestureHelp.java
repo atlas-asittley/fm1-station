@@ -23,7 +23,7 @@ import android.widget.TextView;
 /** The lanes' "?" sheet: each gesture as a small looping animation with a few words under it. */
 final class GestureHelp {
     private static final int BG = 0xFF111318, CARD = 0xFF1C1F26, ACCENT = 0xFFF2A541, TEXT = 0xFFF1F1F1, DIM = 0xFF9AA0AA;
-    static final int SCROLL = 0, PINCH = 1, MOVE = 2, COPY = 3, TRIM = 4, RULER = 5, NAMES = 6;
+    static final int SCROLL = 0, PINCH = 1, MOVE = 2, COPY = 3, TRIM = 4, RULER = 5, NAMES = 6, GROUP = 7;
 
     private GestureHelp() {}
 
@@ -60,9 +60,10 @@ final class GestureHelp {
         add(a, list, SCROLL, "Two fingers, drag", "Scroll anywhere: left, right, up, down.");
         add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out.");
         add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways.");
-        add(a, list, NAMES, "Track names", "Tap: mute or unmute that lane. Drag: scroll up and down.");
+        add(a, list, NAMES, "Track names", "Tap: mute or unmute. Hold: solo (only soloed lanes play). Drag: scroll up and down.");
         add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
         add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it.");
+        add(a, list, GROUP, "Hold clips to pick several", "Hold a clip to add it. Then taps add or remove, Copy after copies them all as a block, and dragging one moves them all. Select all picks everything; tap to leave some out.");
         add(a, list, TRIM, "Tap a clip, then drag an end", "Shorter, or longer: past its end it repeats.");
 
         ScrollView sv = new ScrollView(a);
@@ -109,6 +110,8 @@ final class GestureHelp {
     static final class Demo extends View {
         private final int type;
         private int mutedLane = -1;
+        private boolean group0, group1;
+        private float groupCopy;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float den;
         private static final int[] COL = {0xFFF2A541, 0xFF5BC0EB, 0xFF9BC53D};
@@ -142,6 +145,7 @@ final class GestureHelp {
             float f1x = -1, f1y = -1, f2x = -1, f2y = -1;
             boolean press1 = false;
             mutedLane = -1;
+            group0 = false; group1 = false; groupCopy = 0;
 
             switch (type) {
                 case SCROLL: {
@@ -175,6 +179,14 @@ final class GestureHelp {
                     copyAlpha = seg(t, 0.5f, 0.65f);
                     f1x = t < 0.35f ? labelW + 2 * beat : -1; f1y = ruler + laneH * 0.5f;
                     press1 = t > 0.12f && t < 0.25f;
+                    break;
+                }
+                case GROUP: {
+                    if (t < 0.3f) { f1x = labelW + 2 * beat; f1y = ruler + laneH * 0.5f; press1 = t > 0.05f; }
+                    else if (t < 0.55f) { f1x = labelW + 6 * beat; f1y = ruler + laneH * 1.5f; press1 = t > 0.35f; }
+                    group0 = t > 0.22f;
+                    group1 = t > 0.47f;
+                    groupCopy = seg(t, 0.7f, 0.85f);
                     break;
                 }
                 case TRIM: {
@@ -232,6 +244,18 @@ final class GestureHelp {
                 float lane = clips[i][0], st = clips[i][1], ln = clips[i][2];
                 drawClip(c, labelW, ruler, laneH, beat, scrollX, scrollY, (int) lane, st, ln,
                         selLane == lane && selStart == st, 1f);
+            }
+            if (group0 || group1) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(2));
+                p.setColor(TEXT);
+                if (group0) c.drawRoundRect(new RectF(labelW + dp(1) - scrollX, ruler + dp(3), labelW + 4 * beat - dp(1) - scrollX, ruler + laneH - dp(3)), dp(4), dp(4), p);
+                if (group1) c.drawRoundRect(new RectF(labelW + 4 * beat + dp(1) - scrollX, ruler + laneH + dp(3), labelW + 8 * beat - dp(1) - scrollX, ruler + 2 * laneH - dp(3)), dp(4), dp(4), p);
+                p.setStyle(Paint.Style.FILL);
+            }
+            if (groupCopy > 0) {
+                drawClip(c, labelW, ruler, laneH, beat, scrollX, scrollY, 0, 8, 4, false, groupCopy);
+                drawClip(c, labelW, ruler, laneH, beat, scrollX, scrollY, 1, 12, 4, false, groupCopy);
             }
             if (copyAlpha > 0) drawClip(c, labelW, ruler, laneH, beat, scrollX, scrollY, 0, 4, 4, false, copyAlpha);
             c.restore();
