@@ -78,6 +78,16 @@ final class Store {
         return uri;
     }
 
+    /** A song's kept FM-1 copies ("Import N", and older saves), newest first. */
+    static List<Item> songFiles(Context ctx, String song) {
+        return list(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, tuneDir(SONG_DIR, song));
+    }
+
+    /** A song's clips. */
+    static List<Item> songClips(Context ctx, String song) {
+        return list(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, tuneDir(REC_DIR, song));
+    }
+
     static List<Item> songs(Context ctx) { return list(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, SONG_DIR); }
 
     static List<Item> recordings(Context ctx) { return list(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, REC_DIR); }

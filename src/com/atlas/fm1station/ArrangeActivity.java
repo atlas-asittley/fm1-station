@@ -76,7 +76,8 @@ public class ArrangeActivity extends Activity {
     private Item selected;
     private LanesView lanes;
     private TextView info;
-    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn;
+    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport;
+    private FM1Import importer;
     private volatile VocalTake take;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -113,6 +114,9 @@ public class ArrangeActivity extends Activity {
         snapBtn = button("Snap: beat", BTN, TEXT);
         snapBtn.setOnClickListener(v -> cycleSnap());
         top.addView(snapBtn, btnLp());
+        fm1Btn = button("FM-1 ▾", BTN, TEXT);
+        fm1Btn.setOnClickListener(v -> fm1Menu());
+        top.addView(fm1Btn, btnLp());
         Button help = button("?", BTN, ACCENT);
         help.setTextSize(20);
         help.setTypeface(Typeface.DEFAULT_BOLD);
@@ -135,7 +139,15 @@ public class ArrangeActivity extends Activity {
         root.addView(info);
 
         lanes = new LanesView(this);
-        root.addView(lanes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        android.widget.FrameLayout stage = new android.widget.FrameLayout(this);
+        stage.addView(lanes, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        emptyImport = button("Import from FM-1", ACCENT, Color.BLACK);
+        emptyImport.setTextSize(18);
+        emptyImport.setOnClickListener(v -> startImport());
+        emptyImport.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams el = new android.widget.FrameLayout.LayoutParams(dp(260), dp(64), Gravity.CENTER);
+        stage.addView(emptyImport, el);
+        root.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
@@ -176,9 +188,7 @@ public class ArrangeActivity extends Activity {
     private static final Pattern BPM = Pattern.compile("· (\\d+(?:\\.\\d+)?) BPM");
 
     private void load() {
-        String dir = Store.tuneDir(Store.REC_DIR, tune);
-        List<Store.Item> clips = new ArrayList<>();
-        for (Store.Item it : Store.tuneClips(this)) if (dir.equals(it.dir)) clips.add(it);
+        List<Store.Item> clips = new ArrayList<>(Store.songClips(this, tune));
         Collections.sort(clips, (a, b) -> order(a.name) - order(b.name) != 0 ? order(a.name) - order(b.name) : a.name.compareTo(b.name));
         try {
             for (Store.Item it : clips) {
@@ -200,7 +210,8 @@ public class ArrangeActivity extends Activity {
                 }
             }
             ui.post(() -> {
-                info.setText(sources.isEmpty() ? "No clips in this tune." : String.format(Locale.US,
+                emptyImport.setVisibility(sources.isEmpty() ? View.VISIBLE : View.GONE);
+                info.setText(sources.isEmpty() ? "Make some parts on the FM-1, plug it in, and import them." : String.format(Locale.US,
                         "%d lanes · %s BPM. Tap ? for how it works.",
                         sources.size(), fmt(bpm)));
                 lanes.requestLayout();
@@ -211,12 +222,17 @@ public class ArrangeActivity extends Activity {
         }
     }
 
-    /** Drums first, then Track 1, 2, 3, then anything else. */
+    private static final Pattern IMPORT_N = Pattern.compile("· Import (\\d+)");
+
+    /** By import, then drums, Track 1, 2, 3 within it; vocals and anything else after all imports. */
     private static int order(String name) {
-        if (name.startsWith("Drums")) return 0;
-        for (int t = 1; t <= 3; t++) if (name.startsWith("Track " + t)) return t;
-        if (name.startsWith("Vocal")) return 8;
-        return 9;
+        if (name.startsWith("Vocal")) return 100000;
+        Matcher m = IMPORT_N.matcher(name);
+        int imp = m.find() ? Integer.parseInt(m.group(1)) : 0;
+        int t = 9;
+        if (name.startsWith("Drums")) t = 0;
+        else for (int k = 1; k <= 3; k++) if (name.startsWith("Track " + k)) t = k;
+        return imp * 10 + t;
     }
 
     private boolean readWav(Store.Item it, Source s) throws Exception {
@@ -251,10 +267,12 @@ public class ArrangeActivity extends Activity {
         return true;
     }
 
-    private File arrangementFile() {
-        File d = new File(getFilesDir(), "arrangements");
+    private File arrangementFile() { return arrangementFile(this, tune); }
+
+    static File arrangementFile(Context ctx, String song) {
+        File d = new File(ctx.getFilesDir(), "arrangements");
         d.mkdirs();
-        return new File(d, tune.replaceAll("[^A-Za-z0-9 ._-]", "_") + ".json");
+        return new File(d, song.replaceAll("[^A-Za-z0-9 ._-]", "_") + ".json");
     }
 
     private boolean loadArrangement() {
@@ -282,7 +300,7 @@ public class ArrangeActivity extends Activity {
                 JSONArray known = o.optJSONArray("lanes");
                 if (!used && known != null && !known.toString().contains("\"" + sources.get(k).name.replace("\"", "") + "\"")) {
                     Item x = new Item();
-                    x.lane = k; x.length = sources.get(k).beats;
+                    x.lane = k; x.length = sources.get(k).beats; x.start = playFrom;
                     items.add(x);
                 }
             }
@@ -298,7 +316,7 @@ public class ArrangeActivity extends Activity {
     }
 
     private void save() {
-        if (sources.isEmpty()) return;
+        if (sources.isEmpty() && arrangementFile().exists()) return;
         try {
             JSONObject o = new JSONObject();
             o.put("tune", tune);
@@ -480,6 +498,94 @@ public class ArrangeActivity extends Activity {
             at.release();
             playing = false;
         }
+    }
+
+    // ---- the FM-1: import new parts, put an import back ----------------------------------------------
+
+    private void fm1Menu() {
+        if (playing || (take != null && take.isRunning())) return;
+        if (importer != null && importer.isRunning()) { importer.stop(); return; }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("FM-1")
+                .setItems(new String[]{"Import from FM-1 (new lanes)", "Put an import back on the FM-1…"}, (d, w) -> {
+                    if (w == 0) startImport(); else pickImportToPutBack();
+                })
+                .show();
+    }
+
+    private void startImport() {
+        if (playing || (take != null && take.isRunning()) || (importer != null && importer.isRunning())) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Import from FM-1")
+                .setMessage("The app keeps a copy of the FM-1 (so this version can be put back later), then plays it once per track,"
+                        + " twice round each loop, with only that track on. Leave the FM-1 alone until it's done."
+                        + " The new parts arrive as new lanes at the white line.")
+                .setPositiveButton("Import", (d, w) -> {
+                    save();
+                    fm1Btn.setText("■ Stop import");
+                    emptyImport.setEnabled(false);
+                    importer = new FM1Import(this, tune, sources.isEmpty() ? 0 : bpm, worker, new FM1Import.Ui() {
+                        @Override public void say(String s) { ui.post(() -> info.setText(s)); }
+
+                        @Override public void finished(boolean ok) {
+                            ui.post(() -> {
+                                fm1Btn.setText("FM-1 ▾");
+                                emptyImport.setEnabled(true);
+                                if (ok) reload();
+                            });
+                        }
+                    });
+                    importer.start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Reads the song's clips again (new lanes join; everything placed stays where it was). */
+    private void reload() {
+        final String msg = info.getText().toString();
+        synchronized (items) { items.clear(); sources.clear(); }
+        selected = null;
+        worker.execute(() -> {
+            load();
+            ui.post(() -> { info.setText(msg); updateButtons(); save(); });
+        });
+    }
+
+    private void pickImportToPutBack() {
+        List<Store.Item> files = Store.songFiles(this, tune);
+        if (files.isEmpty()) { info.setText("No FM-1 copies kept for this song yet: they're made when you import."); return; }
+        String[] names = new String[files.size()];
+        java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US);
+        for (int i = 0; i < names.length; i++)
+            names[i] = files.get(i).name.replaceAll("\\.json$", "") + "  (" + df.format(new java.util.Date(files.get(i).modified * 1000)) + ")";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Put which one back on the FM-1?")
+                .setItems(names, (d, w) -> confirmPutBack(files.get(w)))
+                .show();
+    }
+
+    private void confirmPutBack(Store.Item f) {
+        String n = f.name.replaceAll("\\.json$", "");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Put " + n + " on the FM-1?")
+                .setMessage("This replaces everything on the FM-1 with how it was at " + n + ". Stop the FM-1 first."
+                        + " Save anything on it you want to keep by importing it first.")
+                .setPositiveButton("Put it back", (d, w) -> {
+                    info.setText("Putting " + n + " on the FM-1…");
+                    worker.execute(() -> {
+                        try {
+                            com.atlas.fm1station.addons.Addon a = com.atlas.fm1station.addons.Addons.detect(this);
+                            if (!a.canSaveSongs()) throw new IllegalStateException("not available for this firmware");
+                            a.putSong(this, new JSONObject(Store.readText(this, f.uri)), (x, y) -> { });
+                            ui.post(() -> info.setText(n + " is back on the FM-1."));
+                        } catch (Exception e) {
+                            ui.post(() -> info.setText("Couldn't put it back: " + e.getMessage()));
+                        }
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // ---- singing ------------------------------------------------------------------------------------

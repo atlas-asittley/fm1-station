@@ -29,6 +29,17 @@ song's tracks with an open-source firmware's own engine makes the same WAV clips
 **A tune is a project on the phone that clips keep joining**: record the basic parts, later write fills or variations
 on the FM-1, record those into the same tune, and place them where needed.
 
+## Layout (0.17, owner's design 2026-12-20)
+
+- Home = the list of **songs** (the word "tune" is retired) + **New song**. Tapping a song opens its lanes.
+  Whole-FM-1 backups and the test beat live under a folded **More**. The plain Record section was removed (a test).
+- A new song opens as empty lanes with one **Import from FM-1** button. In any song, **FM-1 ▾** offers Import (new
+  lanes at the white line) and **Put an import back on the FM-1**.
+- Every import keeps a copy of the WHOLE FM-1 as "Import N" (Download/FM1 Station/<song>/Import N.json); its clips are
+  named "<track> · Import N · <bpm> BPM · <bars>". The FM-1 holds 4 tracks at a time, so putting back means choosing an
+  import, which restores the FM-1 exactly as it was for those parts. Mixing tracks from different imports onto the
+  FM-1 is not built (SLOOP can write single tracks; untested). Import warns if the FM-1's tempo differs from the song.
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may
@@ -60,7 +71,7 @@ on the FM-1, record those into the same tune, and place them where needed.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.12)
+## How it is built now (0.17)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 

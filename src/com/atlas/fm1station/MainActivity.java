@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private Button saveBtn, openBtn, recBtn, testBtn;
     private ProgressBar progress;
     private View meterFill;
-    private LinearLayout songList, recList, tuneList;
+    private LinearLayout songList, recList, tuneList, homeList;
     private Button tracksBtn;
     private Runnable afterPermission;
 
@@ -178,8 +178,32 @@ public class MainActivity extends Activity {
         message.setVisibility(View.GONE);
         root.addView(message);
 
-        // songs
-        LinearLayout songs = card(root, "Songs", "Your whole FM-1 (song, sections, sounds, samples, settings) saved as one file you can put back later. Needs Sloop.");
+        // songs: the way in
+        LinearLayout home = card(root, "Songs", "Each song: FM-1 parts on lanes, plus your vocals.");
+        Button newSong = button("+ New song", ACCENT, Color.BLACK);
+        newSong.setTextSize(18);
+        newSong.setOnClickListener(v -> askNewSong());
+        home.addView(newSong, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        homeList = new LinearLayout(this);
+        homeList.setOrientation(LinearLayout.VERTICAL);
+        home.addView(homeList, spaced(full()));
+
+        // more: whole-FM-1 backups and test tools, folded away
+        Button moreBtn = button("More ▸", BTN, DIM);
+        moreBtn.setTextSize(15);
+        LinearLayout.LayoutParams ml = full();
+        ml.topMargin = dp(16);
+        root.addView(moreBtn, ml);
+        LinearLayout more = new LinearLayout(this);
+        more.setOrientation(LinearLayout.VERTICAL);
+        more.setVisibility(View.GONE);
+        root.addView(more, full());
+        moreBtn.setOnClickListener(v -> {
+            boolean open = more.getVisibility() != View.VISIBLE;
+            more.setVisibility(open ? View.VISIBLE : View.GONE);
+            moreBtn.setText(open ? "More ▾" : "More ▸");
+        });
+        LinearLayout songs = card(more, "FM-1 backups", "Your whole FM-1 (song, sections, sounds, samples, settings) saved as one file you can put back later. Needs Sloop.");
         saveBtn = button("Save song from FM-1", ACCENT, Color.BLACK);
         saveBtn.setOnClickListener(v -> askSongName());
         songs.addView(saveBtn, full());
@@ -194,8 +218,11 @@ public class MainActivity extends Activity {
         songList.setOrientation(LinearLayout.VERTICAL);
         songs.addView(songList, spaced(full()));
 
-        // tunes
-        LinearLayout tunes = card(root, "Tunes", "Each FM-1 track recorded on its own, cut to its loop, ready for the lanes. A tune keeps collecting clips: record fills later into the same tune.");
+        // the old Tunes and Record sections are gone from the screen (importing happens inside a song now);
+        // their views are kept off-screen while the code that uses them is retired
+        LinearLayout hidden = new LinearLayout(this);
+        hidden.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout tunes = card(hidden, "Tunes", "Each FM-1 track recorded on its own, cut to its loop, ready for the lanes. A tune keeps collecting clips: record fills later into the same tune.");
         tracksBtn = button("Record separate tracks", ACCENT, Color.BLACK);
         tracksBtn.setOnClickListener(v -> askTune());
         tunes.addView(tracksBtn, full());
@@ -204,7 +231,7 @@ public class MainActivity extends Activity {
         tunes.addView(tuneList, spaced(full()));
 
         // recording
-        LinearLayout rec = card(root, "Record", "Records the FM-1's sound straight off the cable, clean. Saved in Music, FM1 Station.");
+        LinearLayout rec = card(hidden, "Record", "Records the FM-1's sound straight off the cable, clean. Saved in Music, FM1 Station.");
         recBtn = button("● Record", RED, Color.WHITE);
         recBtn.setTextSize(22);
         recBtn.setOnClickListener(v -> toggleRecord());
@@ -222,7 +249,8 @@ public class MainActivity extends Activity {
         testBtn = button("Load a test beat onto the FM-1", BTN, TEXT);
         testBtn.setTextSize(15);
         testBtn.setOnClickListener(v -> confirmTestBeat());
-        rec.addView(testBtn, spaced(full()));
+        LinearLayout tools = card(more, "Test tools", "A plain beat to check recordings with.");
+        tools.addView(testBtn, full());
         recList = new LinearLayout(this);
         recList.setOrientation(LinearLayout.VERTICAL);
         rec.addView(recList, spaced(full()));
@@ -325,7 +353,7 @@ public class MainActivity extends Activity {
 
     /** Which firmware, then the settings the app needs. Not while recording (the app owns the USB then). */
     private void detectFirmware() {
-        if (detecting || busy || recorder.isRunning()) return;
+        if (detecting || busy || recorder.isRunning() || FM1Import.active) return;
         detecting = true;
         worker.execute(() -> {
             Addon a = Addons.detect(this);
@@ -380,9 +408,113 @@ public class MainActivity extends Activity {
     }
 
     private void refreshLists() {
+        fillHome();
         fillList(songList, Store.songs(this), true);
         fillList(recList, Store.recordings(this), false);
         fillTunes();
+    }
+
+    // ---- songs ---------------------------------------------------------------------------
+
+    private static final class SongRow { String name; long modified; int clips; }
+
+    /** Songs = folders of clips, plus songs made here that have no clips yet; newest first. */
+    private List<SongRow> listSongs() {
+        java.util.Map<String, SongRow> m = new java.util.HashMap<>();
+        for (Store.Item it : Store.tuneClips(this)) {
+            String n = it.dir.substring(Store.REC_DIR.length()).replaceAll("/$", "");
+            SongRow r = m.get(n);
+            if (r == null) { r = new SongRow(); r.name = n; m.put(n, r); }
+            r.clips++;
+            r.modified = Math.max(r.modified, it.modified * 1000);
+        }
+        File[] fs = new File(getFilesDir(), "arrangements").listFiles();
+        if (fs != null) for (File f : fs) {
+            try {
+                String n = new JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8)).optString("tune", "");
+                if (n.isEmpty()) continue;
+                SongRow r = m.get(n);
+                if (r == null) { r = new SongRow(); r.name = n; m.put(n, r); }
+                r.modified = Math.max(r.modified, f.lastModified());
+            } catch (Exception ignored) { }
+        }
+        List<SongRow> out = new java.util.ArrayList<>(m.values());
+        java.util.Collections.sort(out, (a, b) -> Long.compare(b.modified, a.modified));
+        return out;
+    }
+
+    private void fillHome() {
+        homeList.removeAllViews();
+        List<SongRow> rows = listSongs();
+        if (rows.isEmpty()) { homeList.addView(text("No songs yet. Tap New song.", 14, DIM)); return; }
+        SimpleDateFormat df = new SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US);
+        for (SongRow r : rows) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(8), dp(10));
+            row.setBackground(round(BTN, 12));
+            LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            TextView n = text(r.name, 17, TEXT);
+            n.setTypeface(Typeface.DEFAULT_BOLD);
+            words.addView(n);
+            words.addView(text(df.format(new Date(r.modified)) + (r.clips > 0 ? "  ·  " + r.clips + " clip" + (r.clips == 1 ? "" : "s") : "  ·  empty"), 13, DIM));
+            row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            Button del = small("Delete");
+            del.setOnClickListener(v -> confirmDeleteSong(r.name));
+            row.addView(del, new LinearLayout.LayoutParams(dp(84), dp(40)));
+            row.setOnClickListener(v -> openSong(r.name));
+            LinearLayout.LayoutParams lp = full();
+            lp.topMargin = dp(8);
+            homeList.addView(row, lp);
+        }
+    }
+
+    private void openSong(String name) {
+        stopPlayer();
+        startActivity(new Intent(this, ArrangeActivity.class).putExtra(ArrangeActivity.EXTRA_TUNE, name));
+    }
+
+    private void askNewSong() {
+        EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        in.setText("Song " + new SimpleDateFormat("MMM d yyyy h.mm a", Locale.US).format(new Date()));
+        in.selectAll();
+        new AlertDialog.Builder(this)
+                .setTitle("Name the new song")
+                .setView(in)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = cleanName(in.getText().toString());
+                    for (SongRow r : listSongs()) if (r.name.equalsIgnoreCase(name)) { say("There's already a song called \"" + name + "\"."); return; }
+                    try {
+                        JSONObject o = new JSONObject();
+                        o.put("tune", name);
+                        o.put("items", new org.json.JSONArray());
+                        try (java.io.FileOutputStream out = new java.io.FileOutputStream(ArrangeActivity.arrangementFile(this, name))) {
+                            out.write(o.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                    } catch (Exception e) {
+                        say("Couldn't create it: " + msg(e));
+                        return;
+                    }
+                    openSong(name);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteSong(String name) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete \"" + name + "\"?")
+                .setMessage("Its clips, vocals, arrangement and kept FM-1 copies all go. This can't be undone.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    for (Store.Item it : Store.songClips(this, name)) Store.delete(this, it.uri);
+                    for (Store.Item it : Store.songFiles(this, name)) Store.delete(this, it.uri);
+                    ArrangeActivity.arrangementFile(this, name).delete();
+                    refreshLists();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private static int trackOrder(String n) {
