@@ -27,6 +27,8 @@ final class Recorder {
         String midiError;
         final java.util.ArrayList<Long> ticks = new java.util.ArrayList<>();
         long start = -1, stop = -1;
+        /** Index in ticks of the first clock after START: beat 1 (MIDI: the sequencer starts on that tick). */
+        int startTick = -1;
 
         synchronized void tick(long f) { ticks.add(f); }
 
@@ -173,7 +175,7 @@ final class Recorder {
                     for (int k = 0; k + 3 < n; k += 4) {
                         int st = b[k + 1] & 0xFF;
                         if (st == 0xF8) t.tick(now);
-                        else if (st == 0xFA || st == 0xFB) { if (t.start < 0) t.start = now; }
+                        else if (st == 0xFA || st == 0xFB) { if (t.start < 0) { t.start = now; synchronized (t) { t.startTick = t.ticks.size(); } } }
                         else if (st == 0xFC) { if (t.stop < 0) t.stop = now; }
                     }
                 }

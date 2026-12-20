@@ -1,0 +1,44 @@
+package com.atlas.fm1station.addons;
+
+import android.content.Context;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.List;
+
+/**
+ * Everything firmware-specific lives behind this (see DESIGN.md, "Firmware-agnostic core"): which firmware it is,
+ * saving and restoring songs, and the FM-1 settings the app needs. Recording, clips and lanes never call into it.
+ */
+public interface Addon {
+    interface Progress { void at(long done, long total); }
+
+    /** A setting on the FM-1 that isn't how the app needs it. */
+    final class Setting {
+        public final String problem;   // plain words: "The beat signal (clock out) is off"
+        public final String byHand;    // the steps on the FM-1 itself
+        public final boolean canFix;   // the app can change it over the cable
+        public final Object key;       // the add-on's own reference
+        public final int wanted;
+
+        public Setting(String problem, String byHand, boolean canFix, Object key, int wanted) {
+            this.problem = problem; this.byHand = byHand; this.canFix = canFix; this.key = key; this.wanted = wanted;
+        }
+    }
+
+    /** "SLOOP 2.8.5", or a description of what was found. */
+    String name();
+
+    boolean canSaveSongs();
+
+    JSONObject saveSong(Context ctx, Progress p) throws Exception;
+
+    /** Checks the file first; throws without touching the FM-1 if it isn't this firmware's song. */
+    void putSong(Context ctx, JSONObject song, Progress p) throws Exception;
+
+    /** The settings that need changing (empty when all is well). */
+    List<Setting> checkSettings(Context ctx) throws IOException;
+
+    void fixSettings(Context ctx, List<Setting> s) throws IOException;
+}

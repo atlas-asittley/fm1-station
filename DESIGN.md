@@ -47,7 +47,7 @@ Possibly later: a Play Store release other FM-1 owners can use, maybe paid.
   and `versionName` in `AndroidManifest.xml` every release; same signing key always (kept outside the repo).
 - **Phone-first UI**: big buttons, short plain words, everything the user needs on the screen itself.
 
-## How it is built now (0.4)
+## How it is built now (0.5)
 
 No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Plain Java, views built in code.
 
@@ -56,8 +56,12 @@ No Gradle: `build.sh` runs NDK clang, aapt2, javac, d8, zipalign, apksigner. Pla
 | `MainActivity.java` | The screen: Songs card, Record card, update banner, messages |
 | `Recorder.java` | Raw USB audio capture to WAV; reads the MIDI clock during the take (`Timing`) |
 | `UsbAudio.java`, `UsbIso.java`, `jni/usbiso.c` | Find the FM-1's UAC1 stream; isochronous reads over usbfs |
-| `SloopLink.java` | SLOOP editor protocol (SysEx over Android MIDI): one request, one reply |
-| `SloopBackup.java` | SLOOP full backup / restore, in the SLOOP editor's own JSON format |
+| `addons/Addon.java`, `Addons.java`, `Generic.java` | The firmware add-on interface; detection (tries each add-on, else Generic: recording only) |
+| `addons/sloop/SloopAddon.java` | SLOOP: detect (INFO), songs, settings check/fix (SYNC = INT, CLOCK = OUT via DESC labels + GET/SET) |
+| `addons/sloop/SloopLink.java` | SLOOP editor protocol (SysEx over Android MIDI): one request, one reply |
+| `addons/sloop/SloopBackup.java` | SLOOP full backup / restore, in the SLOOP editor's own JSON format |
+| `Clips.java` | Cuts a take to whole bars: least-squares fit of clock ticks; beat 1 = first tick received after START; 4/4 |
+| `LoopPlayer.java` | Gapless, sample-exact looping of a WAV (to hear whether a cut is clean) |
 | `Store.java` | Saving and listing files in the phone's Download and Music folders |
 | `Updater.java` | Checks the latest GitHub release and installs it with PackageInstaller |
 
@@ -66,17 +70,16 @@ recording (tempo 108.14 BPM read, start stamped); updating from GitHub.
 
 ## Next
 
-1. **Firmware add-on structure**: move the SLOOP parts behind an interface (identify firmware, save/restore song,
-   check/fix settings).
-2. **Settings check on connect** (SLOOP: global `CLOCK` = OUT on GLO > MIDI 3, `SYNC` = INT; found by DESC label,
-   read and set with GET / SET scope 1).
-3. **Clips cut to the bar** from the clock: tempo averaged over the take, cut points from START.
-4. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
-5. **Lanes**: the arranger screen.
-6. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
+1. **Confirm the cut on hardware** (Loop button): if the seam stumbles, measure the constant offset between the
+   MIDI and audio paths and correct cut points by it (simulation: tempo exact; start = average MIDI latency).
+2. **Per-track passes**: solo each track in turn (SLOOP can solo over MIDI; by hand elsewhere), clips aligned.
+3. **Lanes**: the arranger screen (clips on track lanes, snap to bars/beats, split, copy).
+4. **Vocals and effects.** Whether to build on an existing open-source audio engine is not decided; check what
    exists before writing one.
 
 ## Open questions
 
 - Does the stock firmware send USB audio? (One report says yes; unverified.)
-- Clock timing precision: how close to the true tempo after averaging, and how to correct the cut points.
+- MIDI-vs-audio latency on the real FM-1 (sets where the cut lands; see Next 1).
+- Does a setting changed over the editor protocol (SET) persist through power-off on SLOOP like a panel change?
+- Time signatures other than 4/4 (SLOOP patterns can be other lengths).

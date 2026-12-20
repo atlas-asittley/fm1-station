@@ -29,6 +29,9 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.atlas.fm1station.addons.Addon;
+import com.atlas.fm1station.addons.Addons;
+
 import org.json.JSONObject;
 
 import java.io.File;
@@ -55,7 +58,15 @@ public class MainActivity extends Activity {
     private long recStart;
 
     private TextView status, message, recTime;
-    private LinearLayout updateBar;
+    private LinearLayout updateBar, setupBar;
+    private TextView setupText;
+    private Button setupFix;
+    private volatile Addon addon;
+    private List<Addon.Setting> setupIssues;
+    private boolean detecting;
+    private int detectRetries;
+    private final LoopPlayer looper = new LoopPlayer();
+    private Uri looping;
     private TextView updateText;
     private BroadcastReceiver installReceiver;
     private Updater.Release pending;
@@ -142,6 +153,20 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ul = full();
         ul.bottomMargin = dp(12);
         root.addView(updateBar, ul);
+
+        setupBar = new LinearLayout(this);
+        setupBar.setOrientation(LinearLayout.VERTICAL);
+        setupBar.setBackground(round(0xFF3A2E1A, 14));
+        setupBar.setPadding(dp(14), dp(12), dp(14), dp(14));
+        setupText = text("", 15, TEXT);
+        setupBar.addView(setupText);
+        setupFix = button("Fix it for me", ACCENT, Color.BLACK);
+        setupFix.setOnClickListener(v -> fixSetup());
+        setupBar.addView(setupFix, spaced(full()));
+        setupBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sl = full();
+        sl.bottomMargin = dp(12);
+        root.addView(setupBar, sl);
 
         message = text("", 16, ACCENT);
         message.setPadding(0, 0, 0, dp(8));
@@ -254,12 +279,82 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         UsbDevice d = UsbAudio.find(usb);
-        if (d == null) status.setText("FM-1 not plugged in");
-        else {
-            String n = d.getProductName();
-            status.setText("FM-1 connected" + (n != null ? " (" + n + ")" : ""));
+        if (d == null) {
+            addon = null;
+            detectRetries = 0;
+            setupBar.setVisibility(View.GONE);
+            status.setText("FM-1 not plugged in");
+        } else {
+            Addon a = addon;
+            status.setText("FM-1 connected" + (a != null ? " · " + a.name() : ""));
+            if (a == null) detectFirmware();
         }
         status.append("  ·  app v" + versionName());
+        updateSongButtons();
+    }
+
+    private void updateSongButtons() {
+        Addon a = addon;
+        boolean ok = a == null || a.canSaveSongs();
+        saveBtn.setText(ok ? "Save song from FM-1" : "Saving songs isn't available for this firmware yet");
+        saveBtn.setEnabled(ok && !busy);
+        openBtn.setEnabled(ok && !busy);
+    }
+
+    /** Which firmware, then the settings the app needs. Not while recording (the app owns the USB then). */
+    private void detectFirmware() {
+        if (detecting || busy || recorder.isRunning()) return;
+        detecting = true;
+        worker.execute(() -> {
+            Addon a = Addons.detect(this);
+            List<Addon.Setting> issues = java.util.Collections.emptyList();
+            try { issues = a.checkSettings(this); } catch (Exception ignored) {}
+            final List<Addon.Setting> found = issues;
+            ui.post(() -> {
+                detecting = false;
+                if (UsbAudio.find(usb) == null) return;
+                addon = a;
+                showSetup(found);
+                refreshStatus();
+                // the MIDI port can show up a moment after the USB device: look again before settling on "unknown"
+                if (a instanceof com.atlas.fm1station.addons.Generic && detectRetries++ < 2)
+                    ui.postDelayed(() -> { if (addon instanceof com.atlas.fm1station.addons.Generic) { addon = null; refreshStatus(); } }, 2500);
+            });
+        });
+    }
+
+    private void showSetup(List<Addon.Setting> issues) {
+        setupIssues = issues;
+        if (issues == null || issues.isEmpty()) { setupBar.setVisibility(View.GONE); return; }
+        StringBuilder sb = new StringBuilder("The FM-1 needs a setting changed:");
+        boolean canFix = true;
+        for (Addon.Setting x : issues) {
+            sb.append("\n• ").append(x.problem);
+            if (!x.canFix) { canFix = false; sb.append("\n  On the FM-1: ").append(x.byHand); }
+        }
+        setupText.setText(sb.toString());
+        setupFix.setVisibility(canFix ? View.VISIBLE : View.GONE);
+        setupBar.setVisibility(View.VISIBLE);
+    }
+
+    private void fixSetup() {
+        final Addon a = addon;
+        final List<Addon.Setting> issues = setupIssues;
+        if (a == null || issues == null || busy || recorder.isRunning()) return;
+        setupFix.setEnabled(false);
+        worker.execute(() -> {
+            List<Addon.Setting> left;
+            try {
+                a.fixSettings(this, issues);
+                left = a.checkSettings(this);
+                say(left.isEmpty() ? "Fixed: the FM-1 is set up." : "Some settings didn't change; do them on the FM-1 as shown.");
+            } catch (Exception e) {
+                left = issues;
+                say("Couldn't change the settings: " + msg(e));
+            }
+            final List<Addon.Setting> l2 = left;
+            ui.post(() -> { setupFix.setEnabled(true); showSetup(l2); });
+        });
     }
 
     private void refreshLists() {
@@ -293,6 +388,9 @@ public class MainActivity extends Activity {
                 Button p = small(it.uri.equals(playing) ? "■ Stop" : "▶ Play");
                 p.setOnClickListener(v -> togglePlay(it.uri));
                 btns.addView(p, rowBtn());
+                Button lp = small(it.uri.equals(looping) ? "■ Stop" : "↻ Loop");
+                lp.setOnClickListener(v -> toggleLoop(it.uri));
+                btns.addView(lp, rowBtn());
             }
             Button s = small("Share");
             s.setOnClickListener(v -> share(it.uri, songs ? "application/json" : "audio/wav"));
@@ -327,8 +425,7 @@ public class MainActivity extends Activity {
     private void setBusy(boolean b) {
         busy = b;
         ui.post(() -> {
-            saveBtn.setEnabled(!b);
-            openBtn.setEnabled(!b);
+            updateSongButtons();
             saveBtn.setAlpha(b ? 0.5f : 1f);
             openBtn.setAlpha(b ? 0.5f : 1f);
             progress.setVisibility(b ? View.VISIBLE : View.GONE);
@@ -367,16 +464,14 @@ public class MainActivity extends Activity {
         setBusy(true);
         say("Saving from the FM-1… keep it plugged in.");
         worker.execute(() -> {
-            SloopLink link = null;
             try {
-                link = SloopLink.open(this);
-                JSONObject file = SloopBackup.capture(link, this::showProgress);
+                Addon a = addon != null ? addon : Addons.detect(this);
+                JSONObject file = a.saveSong(this, this::showProgress);
                 Store.saveSong(this, name, file.toString());
                 say("Saved \"" + name + "\".");
             } catch (Exception e) {
                 say("Couldn't save: " + msg(e));
             } finally {
-                if (link != null) link.close();
                 setBusy(false);
                 ui.post(this::refreshLists);
             }
@@ -414,19 +509,16 @@ public class MainActivity extends Activity {
         setBusy(true);
         say("Putting \"" + name + "\" on the FM-1… keep it plugged in.");
         worker.execute(() -> {
-            SloopLink link = null;
             try {
                 JSONObject file = new JSONObject(Store.readText(this, uri));
-                SloopBackup.objects(file);              // check the file before touching the device
-                link = SloopLink.open(this);
-                SloopBackup.restore(link, file, this::showProgress);
+                Addon a = addon != null ? addon : Addons.detect(this);
+                a.putSong(this, file, this::showProgress);
                 say("Done: \"" + name + "\" is on the FM-1.");
             } catch (org.json.JSONException e) {
-                say("That file isn't a Sloop song.");
+                say("That file isn't a song this app can read.");
             } catch (Exception e) {
                 say("Couldn't put it on the FM-1: " + msg(e));
             } finally {
-                if (link != null) link.close();
                 setBusy(false);
             }
         });
@@ -472,8 +564,20 @@ public class MainActivity extends Activity {
                 String name = "FM-1 " + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(new Date(recStart));
                 try {
                     if (frames > 0) {
-                        Store.saveRecording(MainActivity.this, name, wav);
-                        say("Saved a " + (frames / rate) + " s recording.\n" + timingReport(t, rate));
+                        Clips.Cut cut = Clips.plan(t, rate, frames);
+                        if (cut != null) {
+                            File clip = new File(getCacheDir(), "clip.wav");
+                            Clips.write(wav, clip, cut);
+                            String clipName = name + String.format(Locale.US, " · %d BPM · %d bar%s",
+                                    Math.round(cut.bpm), cut.bars, cut.bars == 1 ? "" : "s");
+                            Store.saveRecording(MainActivity.this, clipName, clip);
+                            clip.delete();
+                            say(String.format(Locale.US, "Saved a clip cut to %d bar%s at %.2f BPM. Tap Loop to check the cut.",
+                                    cut.bars, cut.bars == 1 ? "" : "s", cut.bpm));
+                        } else {
+                            Store.saveRecording(MainActivity.this, name, wav);
+                            say("Saved a " + (frames / rate) + " s recording (not cut to bars).\n" + timingReport(t, rate));
+                        }
                     } else say("Nothing came through from the FM-1.");
                 } catch (Exception e) {
                     say("Couldn't save the recording: " + msg(e));
@@ -530,7 +634,19 @@ public class MainActivity extends Activity {
         refreshLists();
     }
 
+    private void toggleLoop(Uri uri) {
+        boolean same = uri.equals(looping);
+        stopPlayer();
+        if (!same) {
+            looping = uri;
+            looper.start(this, uri, () -> { say("Couldn't loop that file."); ui.post(() -> { looping = null; refreshLists(); }); });
+        }
+        refreshLists();
+    }
+
     private void stopPlayer() {
+        looper.stop();
+        looping = null;
         if (player != null) { try { player.release(); } catch (Exception ignored) {} }
         player = null;
         playing = null;

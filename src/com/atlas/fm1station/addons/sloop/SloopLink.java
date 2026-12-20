@@ -1,4 +1,4 @@
-package com.atlas.fm1station;
+package com.atlas.fm1station.addons.sloop;
 
 import android.content.Context;
 import android.media.midi.MidiDevice;
@@ -22,8 +22,8 @@ import java.util.concurrent.TimeUnit;
  * F0 7D 46 4C cmd args F7, one request at a time, every request gets one reply with the same cmd.
  * Blocking calls: use from a worker thread only.
  */
-final class SloopLink {
-    static final int INFO = 1, SMP_BEGIN = 11, SMP_WRITE = 12, SMP_END = 13, SMP_ERASE = 14,
+public final class SloopLink {
+    static final int INFO = 1, GET = 2, SET = 3, DESC = 5, SMP_BEGIN = 11, SMP_WRITE = 12, SMP_END = 13, SMP_ERASE = 14,
             BK_LIST = 34, BK_GET = 35, BK_PUT = 36;
     private static final int[] PUSH = {23, 24, 26, 32};
 
@@ -33,7 +33,7 @@ final class SloopLink {
     private final LinkedBlockingQueue<byte[]> replies = new LinkedBlockingQueue<>();
     private final ByteArrayOutputStream partial = new ByteArrayOutputStream();
     private boolean inSysex;
-    final String name;
+    public final String name;
 
     private SloopLink(MidiDevice d, MidiInputPort in, MidiOutputPort out, String name) {
         device = d; toDevice = in; fromDevice = out; this.name = name;
@@ -43,7 +43,7 @@ final class SloopLink {
     }
 
     /** Finds the FM-1's MIDI port ("Felucca" / "SLOOP" first, else any USB MIDI device) and opens it. */
-    static SloopLink open(Context ctx) throws IOException {
+    public static SloopLink open(Context ctx) throws IOException {
         MidiManager mm = (MidiManager) ctx.getSystemService(Context.MIDI_SERVICE);
         if (mm == null) throw new IOException("This phone has no MIDI support");
         MidiDeviceInfo pick = null;
@@ -76,7 +76,7 @@ final class SloopLink {
         return n == null ? "MIDI device" : n;
     }
 
-    void close() {
+    public void close() {
         try { fromDevice.close(); } catch (Exception ignored) {}
         try { toDevice.close(); } catch (Exception ignored) {}
         try { device.close(); } catch (Exception ignored) {}
@@ -110,7 +110,7 @@ final class SloopLink {
     // ---- requests ------------------------------------------------------------------------
 
     /** Sends cmd + args and returns the reply's args (after the cmd byte). */
-    int[] request(int cmd, int[] args, int timeoutMs, int retries) throws IOException {
+    public int[] request(int cmd, int[] args, int timeoutMs, int retries) throws IOException {
         byte[] f = new byte[args.length + 6];
         f[0] = (byte) 0xF0; f[1] = 0x7D; f[2] = 0x46; f[3] = 0x4C; f[4] = (byte) cmd;
         for (int i = 0; i < args.length; i++) {

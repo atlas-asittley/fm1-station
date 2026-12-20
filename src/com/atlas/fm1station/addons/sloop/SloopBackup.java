@@ -1,4 +1,4 @@
-package com.atlas.fm1station;
+package com.atlas.fm1station.addons.sloop;
 
 import android.util.Base64;
 
@@ -23,12 +23,13 @@ import java.util.regex.Pattern;
  * format ({format: "sloop-backup", version: 1, firmware, date, objects: [{id, len, crc, data}]}), so a backup
  * made here restores in the Sloop editor and the other way round.
  */
-final class SloopBackup {
-    interface Progress { void at(long done, long total); }
+public final class SloopBackup {
+    public interface Progress { void at(long done, long total); }
 
-    static final class Info {
-        String version;
-        int pcount;
+    public static final class Info {
+        public String version;
+        public int pcount;
+        public int gcount;
     }
 
     private static final int[] RESTORE = {6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 0, 1};
@@ -37,7 +38,7 @@ final class SloopBackup {
 
     private SloopBackup() {}
 
-    static Info info(SloopLink l) throws IOException {
+    public static Info info(SloopLink l) throws IOException {
         int[] a = l.request(SloopLink.INFO, new int[0], 1000, 2);
         Info o = new Info();
         StringBuilder s = new StringBuilder();
@@ -46,13 +47,14 @@ final class SloopBackup {
         i++;                                        // the 0
         o.version = s.toString();
         if (i + 2 >= a.length) throw new IOException("Short INFO reply: is this firmware SLOOP?");
-        o.pcount = a[i + 1];                         // nengines, pcount, ...
+        o.pcount = a[i + 1];                         // nengines, pcount, gcount, ...
+        o.gcount = a[i + 2];
         return o;
     }
 
     // ---- capture -------------------------------------------------------------------------
 
-    static JSONObject capture(SloopLink l, Progress p) throws IOException, JSONException {
+    public static JSONObject capture(SloopLink l, Progress p) throws IOException, JSONException {
         Info info = info(l);
         int[] a = l.request(SloopLink.BK_LIST, new int[0], 5000, 0);
         int[] r = {0};
@@ -111,7 +113,7 @@ final class SloopBackup {
     // ---- restore -------------------------------------------------------------------------
 
     /** Checks a backup file: every object's length and CRC. Throws if it is not a usable SLOOP backup. */
-    static Map<Integer, byte[]> objects(JSONObject file) throws IOException {
+    public static Map<Integer, byte[]> objects(JSONObject file) throws IOException {
         try {
             if (!"sloop-backup".equals(file.optString("format")) || file.optInt("version") < 1)
                 throw new IOException("That file isn't a Sloop backup");
@@ -132,7 +134,7 @@ final class SloopBackup {
         }
     }
 
-    static void restore(SloopLink l, JSONObject file, Progress p) throws IOException {
+    public static void restore(SloopLink l, JSONObject file, Progress p) throws IOException {
         Map<Integer, byte[]> m = objects(file);
         Info info = info(l);
         int newest = 0;

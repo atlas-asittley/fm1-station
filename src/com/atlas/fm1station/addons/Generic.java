@@ -1,0 +1,27 @@
+package com.atlas.fm1station.addons;
+
+import android.content.Context;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
+
+/** A firmware the app has no add-on for: recording still works; songs and settings don't. */
+public final class Generic implements Addon {
+    private final String what;
+
+    public Generic(String what) { this.what = what; }
+
+    @Override public String name() { return what; }
+    @Override public boolean canSaveSongs() { return false; }
+    @Override public JSONObject saveSong(Context ctx, Progress p) throws Exception {
+        throw new IOException("Saving songs isn't available for this firmware yet");
+    }
+    @Override public void putSong(Context ctx, JSONObject song, Progress p) throws Exception {
+        throw new IOException("Putting songs on the FM-1 isn't available for this firmware yet");
+    }
+    @Override public List<Setting> checkSettings(Context ctx) { return Collections.emptyList(); }
+    @Override public void fixSettings(Context ctx, List<Setting> s) {}
+}
