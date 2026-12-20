@@ -515,14 +515,15 @@ public class ArrangeActivity extends Activity {
 
     private void play() {
         if (take != null && take.isRunning()) return;
-        if (looping) {                                   // start inside the loop
-            double[] r = loopRange();
-            if (playFrom < r[0] || playFrom >= r[1]) playFrom = r[0];
-        }
         if (sources.isEmpty() || songBeats() <= playFrom) { playFrom = 0; }
+        double start = playFrom;
+        if (looping) {                                   // start inside the loop, without moving the white line
+            double[] r = loopRange();
+            if (start < r[0] || start >= r[1]) start = r[0];
+        }
         playing = true;
         playBtn.setText("■ Stop");
-        final double from = playFrom;
+        final double from = start;
         player = new Thread(() -> render(from), "fm1-arrange");
         player.start();
         ui.post(tick);
