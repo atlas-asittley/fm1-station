@@ -57,10 +57,10 @@ final class GestureHelp {
         top.addView(close, new LinearLayout.LayoutParams((int) (96 * den), (int) (44 * den)));
         list.addView(top);
 
-        add(a, list, SCROLL, "Two fingers, drag", "Scroll anywhere: left, right, up, down.");
-        add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out.");
+        add(a, list, SCROLL, "Scroll bars", "Drag the bar along the bottom to go left and right, the one on the right to go up and down.");
+        add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out. (Moved a clip by accident? Undo.)");
         add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways. With Loop on, the green band shows what repeats: the selected clips, or the whole song.");
-        add(a, list, NAMES, "Track names", "Tap: its menu (mute, solo, volume & effects, rename). Hold: quick solo. Drag: scroll up and down.");
+        add(a, list, NAMES, "Track names", "Tap: its menu (mute, solo, volume & effects, rename, delete). Drag: scroll up and down.");
         add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
         add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it.");
         add(a, list, GROUP, "Hold clips to pick several", "Hold a clip to add it. Then taps add or remove, Copy after copies them all as a block, and dragging one moves them all. Select all picks everything; tap to leave some out.");
@@ -110,6 +110,8 @@ final class GestureHelp {
     static final class Demo extends View {
         private final int type;
         private int mutedLane = -1;
+        private boolean showBar;
+        private float barX;
         private boolean group0, group1;
         private float groupCopy;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -145,15 +147,16 @@ final class GestureHelp {
             float f1x = -1, f1y = -1, f2x = -1, f2y = -1;
             boolean press1 = false;
             mutedLane = -1;
+            showBar = false;
             group0 = false; group1 = false; groupCopy = 0;
 
             switch (type) {
                 case SCROLL: {
                     float k = seg(t, 0.15f, 0.75f);
                     scrollX = k * dp(50);
-                    scrollY = k * dp(10);
-                    f1x = w * 0.55f - k * dp(50); f1y = h * 0.45f - k * dp(10);
-                    f2x = w * 0.75f - k * dp(50); f2y = h * 0.65f - k * dp(10);
+                    f1x = labelW + dp(30) + k * dp(50); f1y = h - dp(6);
+                    press1 = true;
+                    showBar = true; barX = labelW + dp(10) + k * dp(50);
                     break;
                 }
                 case PINCH: {
@@ -292,7 +295,13 @@ final class GestureHelp {
                 c.drawText("Copy after", bt.left + dp(8), bt.bottom - dp(5), p);
                 if (t < 0.55f) { f1x = bt.centerX(); f1y = bt.centerY(); press1 = t > 0.42f; }
             }
-            finger(c, f1x, f1y, press1 || type == SCROLL || type == PINCH);
+            if (showBar) {
+                p.setColor(0xFF1C1F26);
+                c.drawRect(labelW, h - dp(12), w, h, p);
+                p.setColor(ACCENT);
+                c.drawRoundRect(new RectF(barX, h - dp(10), barX + dp(50), h - dp(2)), dp(4), dp(4), p);
+            }
+            finger(c, f1x, f1y, press1 || type == PINCH);
             finger(c, f2x, f2y, true);
             c.restore();
             postInvalidateOnAnimation();

@@ -61,6 +61,7 @@ public class ArrangeActivity extends Activity {
         boolean muted, solo;
         volatile double gainDb;   // the lane's volume, 0 = as recorded
         LaneFx fx;                // its effects (made when first set)
+        android.net.Uri uri;      // its recording
         String label;             // a name the user gave it, or null
     }
 
@@ -76,6 +77,33 @@ public class ArrangeActivity extends Activity {
     private double bpm = 120;
     private int rate = 48000;
     private double snap = 1;            // beats
+    // ---- undo: the clips' places before each edit ----
+    private final java.util.ArrayDeque<List<Item>> undo = new java.util.ArrayDeque<>(), redo = new java.util.ArrayDeque<>();
+
+    private List<Item> copyItems() {
+        List<Item> c = new ArrayList<>();
+        synchronized (items) {
+            for (Item x : items) { Item y = new Item(); y.lane = x.lane; y.start = x.start; y.offset = x.offset; y.length = x.length; c.add(y); }
+        }
+        return c;
+    }
+
+    /** Call just before changing where clips are. */
+    private void remember() {
+        undo.push(copyItems());
+        while (undo.size() > 60) undo.removeLast();
+        redo.clear();
+    }
+
+    private void restore(java.util.ArrayDeque<List<Item>> from, java.util.ArrayDeque<List<Item>> to) {
+        if (from.isEmpty()) return;
+        to.push(copyItems());
+        List<Item> back = from.pop();
+        synchronized (items) { items.clear(); items.addAll(back); }
+        sel.clear();
+        changed();
+    }
+
     private Item selected;                                   // the one clip whose ends can be dragged
     private final java.util.LinkedHashSet<Item> sel = new java.util.LinkedHashSet<>();   // everything selected
 
@@ -85,9 +113,9 @@ public class ArrangeActivity extends Activity {
     }
     private LanesView lanes;
     private TextView info;
-    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn;
+    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn, undoBtn, redoBtn;
     private FM1Import importer;
-    private Button loopBtn;
+    private Button loopBtn, soloBar;
     private LinearLayout transportRow;
 
     private View scrollRow(LinearLayout row) {
@@ -191,6 +219,11 @@ public class ArrangeActivity extends Activity {
         info.setText("Loading the clips…");
         root.addView(info);
 
+        soloBar = button("Solo is on: only tracks marked S play. Tap to turn solo off.", 0xFF4A4220, 0xFFF2D541);
+        soloBar.setTextSize(13);
+        soloBar.setVisibility(View.GONE);
+        soloBar.setOnClickListener(v -> { for (Source x : sources) x.solo = false; changed(); });
+        root.addView(soloBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
         lanes = new LanesView(this);
         android.widget.FrameLayout stage = new android.widget.FrameLayout(this);
         stage.addView(lanes, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -211,6 +244,12 @@ public class ArrangeActivity extends Activity {
         delBtn.setOnClickListener(v -> deleteSelected());
         Button addBtn = button("⏮ Start", BTN, TEXT);
         addBtn.setOnClickListener(v -> { playFrom = 0; playBeat = 0; lanes.scrollBeats = 0; lanes.invalidate(); });
+        undoBtn = button("↶ Undo", BTN, TEXT);
+        undoBtn.setOnClickListener(v -> restore(undo, redo));
+        bottom.addView(undoBtn, btnLp());
+        redoBtn = button("↷ Redo", BTN, TEXT);
+        redoBtn.setOnClickListener(v -> restore(redo, undo));
+        bottom.addView(redoBtn, btnLp());
         allBtn = button("Select all", BTN, TEXT);
         allBtn.setOnClickListener(v -> toggleSelectAll());
         bottom.addView(allBtn, btnLp());
@@ -254,6 +293,7 @@ public class ArrangeActivity extends Activity {
                 if (m.find()) bpm = Double.parseDouble(m.group(1));
                 s.name = n.replaceAll(" · [0-9.]+ BPM.*$", "");
                 if (!readWav(it, s)) continue;
+                s.uri = it.uri;
                 sources.add(s);
             }
             for (Source s : sources) s.beats = s.name.startsWith("Vocal") ? s.l.length / framesPerBeat()
@@ -443,6 +483,7 @@ public class ArrangeActivity extends Activity {
     private void copySelected() {
         syncSel();
         if (sel.isEmpty()) return;
+        remember();
         double a = Double.MAX_VALUE, b = 0;
         for (Item x : sel) { a = Math.min(a, x.start); b = Math.max(b, x.start + x.length); }
         double by = b - a;
@@ -481,6 +522,7 @@ public class ArrangeActivity extends Activity {
     private void deleteSelected() {
         syncSel();
         if (sel.isEmpty()) return;
+        remember();
         synchronized (items) { items.removeAll(sel); }
         sel.clear();
         changed();
@@ -500,6 +542,13 @@ public class ArrangeActivity extends Activity {
         copyBtn.setAlpha(any ? 1f : 0.4f);
         delBtn.setAlpha(any ? 1f : 0.4f);
         copyBtn.setText(sel.size() > 1 ? "Copy " + sel.size() + " after" : "Copy after");
+        if (undoBtn != null) { undoBtn.setEnabled(!undo.isEmpty()); undoBtn.setAlpha(undo.isEmpty() ? 0.4f : 1f); }
+        if (redoBtn != null) { redoBtn.setEnabled(!redo.isEmpty()); redoBtn.setAlpha(redo.isEmpty() ? 0.4f : 1f); }
+        if (soloBar != null) {
+            boolean anySolo = false;
+            for (Source x : sources) if (x.solo) anySolo = true;
+            soloBar.setVisibility(anySolo ? View.VISIBLE : View.GONE);
+        }
         if (allBtn != null) allBtn.setText(sel.size() == items.size() && !items.isEmpty() ? "Select none" : "Select all");
     }
 
@@ -792,6 +841,7 @@ public class ArrangeActivity extends Activity {
         box.addView(menuItem(s.solo ? "◎  Unsolo" : "◉  Solo (only soloed tracks play)", () -> { s.solo = !s.solo; changed(); }, pw));
         box.addView(menuItem("🎚  Volume & effects", () -> openTrackFx(lane), pw));
         box.addView(menuItem("✎  Rename", () -> renameTrack(s), pw));
+        box.addView(menuItem("🗑  Delete track", () -> confirmDeleteTrack(lane), pw));
         box.measure(View.MeasureSpec.makeMeasureSpec(dp(230), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
         int hgt = box.getMeasuredHeight();
         int screenH = getResources().getDisplayMetrics().heightPixels;
@@ -808,6 +858,28 @@ public class ArrangeActivity extends Activity {
         t.setBackground(roundBg(0x00000000));
         t.setOnClickListener(v -> { pw.dismiss(); r.run(); });
         return t;
+    }
+
+    private void confirmDeleteTrack(int lane) {
+        Source s = sources.get(lane);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Delete " + (s.label != null ? s.label : s.name) + "?")
+                .setMessage("The track, its clips on the lanes and its recording are deleted. This can't be undone.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    if (playing) stop();
+                    synchronized (items) {
+                        java.util.Iterator<Item> it = items.iterator();
+                        while (it.hasNext()) { Item x = it.next(); if (x.lane == lane) it.remove(); else if (x.lane > lane) x.lane--; }
+                        sources.remove(lane);
+                    }
+                    if (s.uri != null) Store.delete(this, s.uri);
+                    undo.clear(); redo.clear();      // lane numbers changed: older undo steps no longer fit
+                    sel.clear();
+                    changed();
+                    emptyImport.setVisibility(sources.isEmpty() ? View.VISIBLE : View.GONE);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void renameTrack(Source s) {
@@ -1035,10 +1107,10 @@ public class ArrangeActivity extends Activity {
                 String name = "Vocal " + num;
                 File f = new File(getCacheDir(), "vocal.wav");
                 writeMonoWav(f, v, rate);
-                Store.saveRecording(this, String.format(Locale.US, "%s · %s BPM", name, fmt(bpm)), f, Store.tuneDir(Store.REC_DIR, tune));
+                android.net.Uri saved = Store.saveRecording(this, String.format(Locale.US, "%s · %s BPM", name, fmt(bpm)), f, Store.tuneDir(Store.REC_DIR, tune));
                 f.delete();
                 Source s = new Source();
-                s.name = name; s.l = v; s.r = v; s.beats = v.length / fpb;
+                s.name = name; s.l = v; s.r = v; s.beats = v.length / fpb; s.uri = saved;
                 Item x = new Item();
                 x.start = vStart / fpb; x.offset = 0; x.length = s.beats;
                 synchronized (items) {
@@ -1083,11 +1155,43 @@ public class ArrangeActivity extends Activity {
 
         int laneAt(float y) { return (int) Math.floor((y - rulerH + scrollY) / laneH); }
 
-        float maxScrollY() { return Math.max(0, rulerH + sources.size() * laneH + dp(8) - getHeight()); }
+        final float barH = dp(22);                     // the scroll bars' thickness
+
+        float maxScrollY() { return Math.max(0, rulerH + sources.size() * laneH + dp(8) + barH - getHeight()); }
+
+        /** How far right the song reaches, in beats, with room to keep going. */
+        double contentBeats() {
+            double visible = (getWidth() - labelW - barH) / pxPerBeat;
+            return Math.max(songBeats() + 16, scrollBeats + visible);
+        }
+
+        double visibleBeats() { return (getWidth() - labelW - barH) / pxPerBeat; }
+
+        /** The sideways bar's thumb: {left, right} in pixels. */
+        float[] hThumb() {
+            float x0 = labelW, x1 = getWidth() - barH;
+            double total = contentBeats(), vis = visibleBeats();
+            float w = (float) Math.max(dp(40), (x1 - x0) * Math.min(1, vis / total));
+            float left = (float) (x0 + (x1 - x0 - w) * (total <= vis ? 0 : scrollBeats / (total - vis)));
+            return new float[]{left, left + w};
+        }
+
+        /** The up-down bar's thumb: {top, bottom}, or null when every lane fits. */
+        float[] vThumb() {
+            float max = maxScrollY();
+            if (max <= 0) return null;
+            float y0 = rulerH, y1 = getHeight() - barH;
+            float content = rulerH + sources.size() * laneH + dp(8) + barH;
+            float hgt = Math.max(dp(40), (y1 - y0) * (getHeight() / content));
+            float top = y0 + (y1 - y0 - hgt) * (scrollY / max);
+            return new float[]{top, top + hgt};
+        }
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         // touch state
-        private static final int NONE = 0, MOVE = 1, LEFT = 2, RIGHT = 3, PAN = 4, RULER = 5, TWO = 6;
+        private static final int NONE = 0, MOVE = 1, LEFT = 2, RIGHT = 3, PAN = 4, RULER = 5, TWO = 6, HBAR = 7, VBAR = 8, EMPTY = 9;
+        private float thumbGrab;
+        private boolean remembered;
         private int mode = NONE;
         private Item touched;
         private float downX, downY;
@@ -1100,9 +1204,9 @@ public class ArrangeActivity extends Activity {
             if (dragged || mode == TWO || mode == RULER || mode == NONE) return;
             longFired = true;
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            if (downX < labelW) {                          // hold a name: solo / unsolo
-                int lane = laneAt(downY);
-                if (lane >= 0 && lane < sources.size()) sources.get(lane).solo = !sources.get(lane).solo;
+            if (downX < labelW) {
+                longFired = false;                         // holding a name does nothing special (it scrolls)
+                return;
             } else if (touched != null && mode == MOVE) {  // hold a clip: add it to / take it from the selection
                 if (!sel.remove(touched)) sel.add(touched);
             }
@@ -1265,6 +1369,20 @@ public class ArrangeActivity extends Activity {
             p.setColor(DIM);
             p.setTextSize(dp(10));
             c.drawText("bar", dp(6), rulerH - dp(9), p);
+            // scroll bars
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF1C1F26);
+            c.drawRect(labelW, h - barH, w, h, p);
+            float[] ht = hThumb();
+            p.setColor(mode == HBAR ? ACCENT : 0xFF5A6070);
+            c.drawRoundRect(new RectF(ht[0], h - barH + dp(5), ht[1], h - dp(5)), dp(6), dp(6), p);
+            float[] vt = vThumb();
+            if (vt != null) {
+                p.setColor(0xFF1C1F26);
+                c.drawRect(w - barH, rulerH, w, h - barH, p);
+                p.setColor(mode == VBAR ? ACCENT : 0xFF5A6070);
+                c.drawRoundRect(new RectF(w - barH + dp(5), vt[0], w - dp(5), vt[1]), dp(6), dp(6), p);
+            }
             // playhead
             double ph = playing ? playBeat : playFrom;
             float px = xOf(ph);
@@ -1287,16 +1405,49 @@ public class ArrangeActivity extends Activity {
             c.drawLine(cx - dp(8), cy + dp(7), cx + dp(7), cy - dp(7), p);
         }
 
+        private void scrollToThumbX(float x) {
+            float x0 = labelW, x1 = getWidth() - barH;
+            float[] t = hThumb();
+            float w = t[1] - t[0];
+            double total = contentBeats(), vis = visibleBeats();
+            double f = Math.max(0, Math.min(1, (x - thumbGrab - x0) / Math.max(1, x1 - x0 - w)));
+            scrollBeats = Math.max(0, f * Math.max(0, total - vis));
+            invalidate();
+        }
+
+        private void scrollToThumbY(float y) {
+            float[] t = vThumb();
+            if (t == null) return;
+            float y0 = rulerH, y1 = getHeight() - barH, hgt = t[1] - t[0];
+            float f = Math.max(0, Math.min(1, (y - thumbGrab - y0) / Math.max(1, y1 - y0 - hgt)));
+            scrollY = f * maxScrollY();
+            invalidate();
+        }
+
         @Override public boolean onTouchEvent(MotionEvent e) {
             float x = e.getX(), y = e.getY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
-                    downX = x; downY = y; dragged = false; touched = null; longFired = false;
+                    downX = x; downY = y; dragged = false; touched = null; longFired = false; remembered = false;
                     removeCallbacks(longPress);
                     origScroll = scrollBeats;
                     origScrollY = scrollY;
                     getParent().requestDisallowInterceptTouchEvent(true);
                     if (y < rulerH) { mode = RULER; return true; }
+                    if (y > getHeight() - barH && x > labelW) {           // the sideways scroll bar
+                        float[] t = hThumb();
+                        mode = HBAR;
+                        thumbGrab = (x >= t[0] && x <= t[1]) ? x - t[0] : (t[1] - t[0]) / 2;
+                        scrollToThumbX(x);
+                        return true;
+                    }
+                    if (x > getWidth() - barH && vThumb() != null) {      // the up-down scroll bar
+                        float[] t = vThumb();
+                        mode = VBAR;
+                        thumbGrab = (y >= t[0] && y <= t[1]) ? y - t[0] : (t[1] - t[0]) / 2;
+                        scrollToThumbY(y);
+                        return true;
+                    }
                     int lane = laneAt(y);
                     double b = beatOf(x);
                     mode = PAN;
@@ -1312,6 +1463,7 @@ public class ArrangeActivity extends Activity {
                         }
                     }
                     if (touched != null) { origStart = touched.start; origOffset = touched.offset; origLength = touched.length; }
+                    if (mode == PAN && x > labelW) mode = EMPTY;               // empty space: a tap clears the selection; no scrolling
                     groupStarts.clear();
                     for (Item it : sel) groupStarts.put(it, it.start);
                     postDelayed(longPress, 450);
@@ -1340,15 +1492,33 @@ public class ArrangeActivity extends Activity {
                         float dist = Math.max(dp(20), Math.abs(e.getX(0) - e.getX(1)));
                         float mx = (e.getX(0) + e.getX(1)) / 2, my = (e.getY(0) + e.getY(1)) / 2;
                         pxPerBeat = Math.max(dp(6), Math.min(dp(240), origPx * dist / dist0));
-                        scrollBeats = Math.max(0, anchorBeat - (mx - labelW) / pxPerBeat);
-                        scrollY = Math.max(0, Math.min(maxScrollY(), origScrollY - (my - midY0)));
+                        scrollBeats = Math.max(0, anchorBeat - (midX0 - labelW) / pxPerBeat);   // zoom only: no sliding
                         invalidate();
                         return true;
                     }
                     if (longFired) return true;
+                    if (mode == HBAR) { scrollToThumbX(x); return true; }
+                    if (mode == VBAR) { scrollToThumbY(y); return true; }
+                    if (mode == EMPTY) return true;
                     if (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8)) { dragged = true; removeCallbacks(longPress); }
                     if (!dragged) return true;
                     double d = (x - downX) / pxPerBeat;
+                    if (!remembered && (mode == MOVE || mode == LEFT || mode == RIGHT)) {
+                        // the places before this drag, for Undo (taken from the starting values)
+                        List<Item> before = copyItems();
+                        if (touched != null) {
+                            int k = items.indexOf(touched);
+                            if (k >= 0) { before.get(k).start = origStart; before.get(k).offset = origOffset; before.get(k).length = origLength; }
+                        }
+                        for (java.util.Map.Entry<Item, Double> g : groupStarts.entrySet()) {
+                            int k = items.indexOf(g.getKey());
+                            if (k >= 0) before.get(k).start = g.getValue();
+                        }
+                        undo.push(before);
+                        while (undo.size() > 60) undo.removeLast();
+                        redo.clear();
+                        remembered = true;
+                    }
                     synchronized (items) {
                         if (mode == MOVE && sel.size() > 1 && sel.contains(touched)) {   // move the whole group together
                             double step = snapTo(d);
@@ -1371,14 +1541,14 @@ public class ArrangeActivity extends Activity {
                             touched.length = Math.max(minLen(), ne - origStart);
                         }
                     }
-                    if (mode == PAN || mode == RULER) scrollBeats = Math.max(0, origScroll - d);
-                    if (mode == PAN) scrollY = Math.max(0, Math.min(maxScrollY(), origScrollY - (y - downY)));
+                    if (mode == RULER) scrollBeats = Math.max(0, origScroll - d);
+                    if (mode == PAN) scrollY = Math.max(0, Math.min(maxScrollY(), origScrollY - (y - downY)));   // the names column
                     invalidate();
                     return true;
                 }
                 case MotionEvent.ACTION_UP: {
                     removeCallbacks(longPress);
-                    if (mode == TWO) { mode = NONE; return true; }
+                    if (mode == TWO || mode == HBAR || mode == VBAR) { mode = NONE; invalidate(); return true; }
                     if (longFired) { mode = NONE; return true; }
                     if (!dragged && mode == PAN && downX < labelW && downY > rulerH) {   // tap a name: its menu
                         int lane = laneAt(downY);

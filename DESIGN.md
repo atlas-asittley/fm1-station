@@ -72,6 +72,11 @@ on the FM-1, record those into the same tune, and place them where needed.
 - **Fewer buttons on the lanes screen** (LATER, design open): group the controls into a few categories, each opening
   a menu. The owner hasn't settled what that looks like: propose options, don't decide alone.
 
+- 0.29 (owner, after accidental drags while scrolling): Undo / Redo (clip places, 60 steps). Scrolling moved to
+  SCROLL BARS (bottom: sideways; right: up-down); one finger in empty space no longer scrolls; two fingers only
+  pinch-zoom (no sliding). Holding a name no longer solos (it was triggered by accident); a yellow "Solo is on"
+  bar clears it. Track menu: Delete track (deletes its recording; clears undo history).
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may
