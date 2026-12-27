@@ -91,6 +91,10 @@ public final class SloopAddon implements Addon {
                     if (v14(g, 2) != wanted) out.add(new Setting(w.problem, w.byHand, true, id, wanted));
                 }
             }
+            int[] c = clickId(l);                                // a click that's always on would be in every import
+            if (c != null && v14(l.request(SloopLink.GET, new int[]{1, c[0]}, 500, 1), 2) == c[3])
+                out.add(new Setting("The FM-1's click (metronome) is always on, so it would be recorded into your imports.",
+                        "Tap GLO until the GLOBAL page and set CLICK to REC.", true, c[0], c[2]));
         } finally {
             l.close();
         }
@@ -306,6 +310,198 @@ public final class SloopAddon implements Addon {
     /** LIVE (cmd 77, SLOOP 2.7) op 1: PLAY 1 play / 0 stop. */
     @Override public byte[] playFrame(boolean play) {
         return new byte[]{(byte) 0xF0, 0x7D, 0x46, 0x4C, 77, 1, (byte) (play ? 1 : 0), (byte) 0xF7};
+    }
+
+    // ---- jamming helpers -------------------------------------------------------------------------------
+
+    @Override public boolean canJam() { return true; }
+
+    /** A DESC reply: label, min, and the enum names (if any). */
+    private static final class Desc {
+        String label; int min; List<String> names = new ArrayList<>();
+    }
+
+    private static Desc desc(SloopLink l, int scope, int id) throws IOException {
+        int[] d = l.request(SloopLink.DESC, new int[]{scope, id}, 500, 1);
+        Desc o = new Desc();
+        int p = 9;
+        StringBuilder label = new StringBuilder();
+        while (p < d.length && d[p] != 0) label.append((char) d[p++]);
+        p++;
+        while (p < d.length && d[p] != 0) p++;     // unit
+        p++;
+        o.label = label.toString();
+        o.min = d.length > 4 ? v14(d, 3) : 0;
+        while (p < d.length) {
+            StringBuilder n = new StringBuilder();
+            while (p < d.length && d[p] != 0) n.append((char) d[p++]);
+            p++;
+            o.names.add(n.toString().trim());
+        }
+        return o;
+    }
+
+    private static List<String> strings(int[] a, int[] at, int count) {
+        List<String> out = new ArrayList<>();
+        for (int k = 0; k < count && at[0] < a.length; k++) {
+            StringBuilder b = new StringBuilder();
+            while (at[0] < a.length && a[at[0]] != 0) b.append((char) a[at[0]++]);
+            at[0]++;
+            out.add(b.toString().trim());
+        }
+        return out;
+    }
+
+    @Override public String randomSounds(Context ctx) throws IOException {
+        java.util.Random rnd = new java.util.Random();
+        SloopLink l = SloopLink.open(ctx);
+        try {
+            // INFO: version, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, engine names
+            int[] in = l.request(SloopLink.INFO, new int[0], 1000, 2);
+            int i = 0;
+            while (i < in.length && in[i] != 0) i++;
+            i++;
+            int nEng = in[i], pE0 = in[i + 4];
+            int[] at = {i + 5};
+            List<String> engines = strings(in, at, nEng);
+            // every factory sound of the engines that don't need your own samples
+            List<int[]> pool = new ArrayList<>();
+            java.util.Map<Integer, List<String>> names = new java.util.HashMap<>();
+            for (int e = 0; e < nEng; e++) {
+                String en = e < engines.size() ? engines.get(e) : "";
+                if (en.startsWith("SAMPL") || en.startsWith("SLICE") || en.startsWith("GRAIN")) continue;
+                int[] nm = l.request(10, new int[]{e}, 800, 1);   // NAMES: engine, count, names
+                int[] p = {2};
+                List<String> list = strings(nm, p, nm.length > 1 ? nm[1] : 0);
+                names.put(e, list);
+                for (int k = 0; k < list.size(); k++) pool.add(new int[]{e, k});
+            }
+            if (pool.isEmpty()) throw new IOException("The FM-1 didn't list any sounds");
+            int[] tr = l.request(27, new int[0], 500, 1);     // TRACK: sel, NTRK, per track engine, preset, level v14, mute, armed
+            int sel = tr[0], ntrk = tr[1];
+            StringBuilder out = new StringBuilder();
+            int drum = -1;
+            for (int t = 0; t < ntrk && 2 + t * 6 < tr.length; t++) {
+                if (tr[2 + t * 6] >= nEng) { drum = t; continue; }
+                int[] pick = pool.get(rnd.nextInt(pool.size()));
+                l.request(27, new int[]{t}, 500, 1);           // select the track
+                l.request(8, new int[]{pick[0], pick[1]}, 1500, 1);   // PRESET: engine, preset
+                out.append("Track ").append(t + 1).append(": ").append(names.get(pick[0]).get(pick[1]))
+                        .append(" (").append(engines.get(pick[0])).append(")\n");
+            }
+            if (drum >= 0) {
+                l.request(27, new int[]{drum}, 500, 1);
+                Desc kit = desc(l, 0, pE0);                     // with the drum track selected: the KIT list
+                List<Integer> ok = new ArrayList<>();
+                for (int k = 0; k < kit.names.size(); k++) {
+                    String n = kit.names.get(k);
+                    if (!n.startsWith("USR") && !n.startsWith("SYN")) ok.add(k);   // not your own (maybe empty) kits
+                }
+                if (!ok.isEmpty()) {
+                    int k = ok.get(rnd.nextInt(ok.size()));
+                    setTrack(l, drum, pE0, kit.min + k);
+                    out.append("Drums: ").append(kit.names.get(k)).append(" kit\n");
+                }
+            }
+            if (sel < ntrk) l.request(27, new int[]{sel}, 500, 1);   // back to the track you had
+            return out.toString().trim();
+        } finally {
+            l.close();
+        }
+    }
+
+    @Override public void hiHat(Context ctx, int every) throws IOException {
+        SloopLink l = SloopLink.open(ctx);
+        try {
+            SloopBackup.Info info = SloopBackup.info(l);
+            int len = -1, div = -1, mute = -1;
+            List<String> divNames = null;
+            int divMin = 0;
+            for (int id = 0; id < info.pcount; id++) {
+                Desc d = desc(l, 0, id);
+                if (d.label.equals("LEN") && len < 0) len = id;
+                else if (d.label.equals("MUTE") && mute < 0) mute = id;
+                else if (d.label.equals("DIV") && div < 0) { div = id; divNames = d.names; divMin = d.min; }
+            }
+            if (len < 0 || div < 0) throw new IOException("This SLOOP version doesn't have the settings needed");
+            int[] tr = l.request(27, new int[0], 500, 1);
+            int drum = 3;
+            int nEng = nEngines(l);
+            for (int t = 0; t < tr[1] && 2 + t * 6 < tr.length; t++) if (tr[2 + t * 6] >= nEng) drum = t;   // the drum track: engine byte NENGINES
+            int steps = v14(l.request(SloopLink.TRACK_PARAM, new int[]{drum, len}, 500, 1), 2);
+            int dv = v14(l.request(SloopLink.TRACK_PARAM, new int[]{drum, div}, 500, 1), 2) - divMin;
+            double stepB = stepBeats(dv >= 0 && dv < divNames.size() ? divNames.get(dv) : "1/16");
+            double gap = every == 1 ? 1.0 : 0.5;                  // beats between hats
+            final int HAT = 4;
+            for (int step = 0; step < steps; step++) {
+                int[] r = l.request(SloopLink.DRUM_STEP, new int[]{step}, 500, 1);
+                if (r.length < 14) continue;
+                long on = r[1] | (r[2] << 7) | ((long) r[3] << 14);
+                long lvl = 0, rat = 0;
+                for (int k = 0; k < 5; k++) { lvl |= (long) r[4 + k] << (7 * k); rat |= (long) r[9 + k] << (7 * k); }
+                double beat = step * stepB;
+                boolean want = every > 0 && Math.abs(beat / gap - Math.rint(beat / gap)) < 1e-6;
+                boolean has = (on & (1L << HAT)) != 0;
+                if (every > 0 && (!want || has)) continue;        // adding: only where a hat belongs and isn't
+                if (every == 0 && !has) continue;                 // taking off: only where there is one
+                if (every > 0) on |= 1L << HAT; else on &= ~(1L << HAT);
+                lvl &= ~(3L << (2 * HAT));                        // NORM
+                rat &= ~(3L << (2 * HAT));                        // x1
+                int[] q = new int[14];
+                q[0] = step;
+                q[1] = (int) (on & 0x7F); q[2] = (int) ((on >> 7) & 0x7F); q[3] = (int) ((on >> 14) & 0x03);
+                for (int k = 0; k < 5; k++) { q[4 + k] = (int) ((lvl >> (7 * k)) & 0x7F); q[9 + k] = (int) ((rat >> (7 * k)) & 0x7F); }
+                l.request(SloopLink.DRUM_STEP, q, 500, 1);
+            }
+            if (every > 0 && mute >= 0) setTrack(l, drum, mute, 0);   // so you hear it
+        } finally {
+            l.close();
+        }
+    }
+
+    private static int nEngines(SloopLink l) throws IOException {
+        int[] in = l.request(SloopLink.INFO, new int[0], 1000, 2);
+        int i = 0;
+        while (i < in.length && in[i] != 0) i++;
+        return in[i + 1];
+    }
+
+    /** The global labelled CLICK (OFF, REC, ON): its id and the value of OFF, or null. */
+    private static int[] clickId(SloopLink l) throws IOException {
+        SloopBackup.Info info = SloopBackup.info(l);
+        for (int id = 0; id < info.gcount; id++) {
+            Desc d = desc(l, 1, id);
+            if (d.label.equals("CLICK") && d.names.contains("REC")) return new int[]{id, d.min + d.names.indexOf("OFF"), d.min + d.names.indexOf("REC"), d.min + d.names.indexOf("ON")};
+        }
+        return null;
+    }
+
+    @Override public void click(Context ctx, int mode) throws IOException {
+        SloopLink l = SloopLink.open(ctx);
+        try {
+            int[] c = clickId(l);
+            if (c == null) throw new IOException("This SLOOP version has no click setting");
+            int v = c[1 + mode] + 8192;
+            l.request(SloopLink.SET, new int[]{1, c[0], v & 0x7F, (v >> 7) & 0x7F}, 500, 1);
+        } finally {
+            l.close();
+        }
+    }
+
+    @Override public int click(Context ctx) {
+        SloopLink l = null;
+        try {
+            l = SloopLink.open(ctx);
+            int[] c = clickId(l);
+            if (c == null) return -1;
+            int now = v14(l.request(SloopLink.GET, new int[]{1, c[0]}, 500, 1), 2);
+            for (int m = 0; m < 3; m++) if (c[1 + m] == now) return m;
+            return -1;
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (l != null) l.close();
+        }
     }
 
     private static void setTrack(SloopLink l, int track, int id, int value) throws IOException {

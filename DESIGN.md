@@ -77,6 +77,12 @@ on the FM-1, record those into the same tune, and place them where needed.
   pinch-zoom (no sliding). Holding a name no longer solos (it was triggered by accident); a yellow "Solo is on"
   bar clears it. Track menu: Delete track (deletes its recording; clears undo history).
 
+- 0.30 (owner: "a fun exercise" + a timing reference): FM-1 ▾ menu gains Random sounds (a random factory sound on
+  each synth track, engines that need your own samples left out; a random kit, USR/SYN kits left out; "Roll again"),
+  Hi-hat for timing (closed hat, lane 4, on beats or 8ths over the pattern, or all hats off; unmutes drums), and
+  Click (Sloop global CLICK: OFF / REC / ON). The click is in the USB audio when on, so the import settings check
+  now offers to set CLICK ON -> REC. Add-on methods canJam / randomSounds / hiHat / click. Untested on hardware.
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may

@@ -54,6 +54,23 @@ public interface Addon {
     /** Kick on every beat, snare on 2 and 4, hat on the 8ths, one bar; other tracks muted. Replaces the drum pattern. */
     void loadTestBeat(Context ctx) throws IOException;
 
+    // ---- jamming helpers (Sloop for now) -------------------------------------------------------------
+
+    /** Can pick random sounds, put a hi-hat on, and set the FM-1's own click. */
+    boolean canJam();
+
+    /** A random sound on every synth track and a random drum kit. Returns what was picked, one line per track. */
+    String randomSounds(Context ctx) throws IOException;
+
+    /** Hi-hat on every beat (every = 1) or every 8th (every = 2) over the drum pattern; every = 0 takes all hi-hat hits off. */
+    void hiHat(Context ctx, int every) throws IOException;
+
+    /** The FM-1's metronome: 0 off, 1 only while recording, 2 always. */
+    void click(Context ctx, int mode) throws IOException;
+
+    /** The metronome setting now (0, 1, 2), or -1 if unknown. */
+    int click(Context ctx);
+
     // ---- separate tracks: one pass per track, run by the app while it records ----------------------------
 
     /** One of the firmware's tracks as it is now. */

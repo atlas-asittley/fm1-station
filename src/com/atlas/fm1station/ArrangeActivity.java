@@ -913,10 +913,75 @@ public class ArrangeActivity extends Activity {
         if (importer != null && importer.isRunning()) { importer.stop(); return; }
         new android.app.AlertDialog.Builder(this)
                 .setTitle("FM-1")
-                .setItems(new String[]{"Import from FM-1 (new lanes)", "Put an import back on the FM-1…"}, (d, w) -> {
-                    if (w == 0) startImport(); else pickImportToPutBack();
+                .setItems(new String[]{"Import from FM-1 (new lanes)", "Put an import back on the FM-1…",
+                        "🎲  Random sounds on every track", "Hi-hat for timing…", "Click (metronome)…"}, (d, w) -> {
+                    if (w == 0) startImport();
+                    else if (w == 1) pickImportToPutBack();
+                    else if (w == 2) randomSounds();
+                    else if (w == 3) hiHatMenu();
+                    else clickMenu();
                 })
                 .show();
+    }
+
+    /** Runs a job on the FM-1 through its add-on, off the main thread; done gets the result on the main thread. */
+    private void jam(String doing, Jam job, java.util.function.Consumer<String> done) {
+        info.setText(doing);
+        worker.execute(() -> {
+            try {
+                com.atlas.fm1station.addons.Addon a = com.atlas.fm1station.addons.Addons.detect(this);
+                if (!a.canJam()) throw new IllegalStateException("not available for " + a.name() + " yet");
+                String r = job.run(a);
+                ui.post(() -> done.accept(r));
+            } catch (Exception e) {
+                ui.post(() -> info.setText("Couldn't reach the FM-1: " + e.getMessage() + ". Is it plugged in?"));
+            }
+        });
+    }
+
+    private interface Jam { String run(com.atlas.fm1station.addons.Addon a) throws Exception; }
+
+    private void randomSounds() {
+        jam("Picking random sounds…", a -> a.randomSounds(this), r -> {
+            info.setText("New sounds on the FM-1.");
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("🎲 Your sounds")
+                    .setMessage(r + "\n\nYour notes are untouched; only the sounds changed.")
+                    .setPositiveButton("Keep these", null)
+                    .setNeutralButton("Roll again", (d, w) -> randomSounds())
+                    .show();
+        });
+    }
+
+    private void hiHatMenu() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Hi-hat for timing")
+                .setMessage("Adds a closed hi-hat to the FM-1's drum pattern, on top of what's there. It's part of the beat, so it will be in your imports too."
+                        + " For a click that's never recorded, use Click (metronome) instead.")
+                .setItems(new String[]{"On every beat (quarter notes)", "On every 8th note", "Take every hi-hat off"}, (d, w) -> {
+                    int every = w == 0 ? 1 : w == 1 ? 2 : 0;
+                    jam(every == 0 ? "Taking the hi-hat off…" : "Putting the hi-hat on…", a -> { a.hiHat(this, every); return ""; },
+                            r -> info.setText(every == 0 ? "Hi-hat taken off the drum pattern." : "Hi-hat on. Press PLAY on the FM-1 to hear it."));
+                })
+                .show();
+    }
+
+    private void clickMenu() {
+        jam("Reading the FM-1's click…", a -> String.valueOf(a.click(this)), r -> {
+            int now = Integer.parseInt(r);
+            String[] opts = {"Off", "Only while recording on the FM-1 (best)", "Always on"};
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("The FM-1's click")
+                    .setSingleChoiceItems(opts, now, (d, w) -> {
+                        d.dismiss();
+                        jam("Setting the click…", a -> { a.click(this, w); return ""; }, x -> info.setText(
+                                w == 0 ? "Click off." : w == 1 ? "Click on while you record on the FM-1 (and during its count-in). It isn't recorded into your notes."
+                                        : "Click always on. Turn it back to 'only while recording' before importing, or it will be in your clips."));
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            info.setText("");
+        });
     }
 
     private void startImport() {

@@ -31,4 +31,10 @@ public final class Generic implements Addon {
     @Override public byte[] muteFrame(int track, boolean mute) { return null; }
     @Override public byte[] playFrame(boolean play) { return null; }
     @Override public void loadTestBeat(Context ctx) throws IOException { throw new IOException("Not available for this firmware"); }
+
+    @Override public boolean canJam() { return false; }
+    @Override public String randomSounds(Context ctx) throws IOException { throw new IOException("Not available for this firmware"); }
+    @Override public void hiHat(Context ctx, int every) throws IOException { throw new IOException("Not available for this firmware"); }
+    @Override public void click(Context ctx, int mode) throws IOException { throw new IOException("Not available for this firmware"); }
+    @Override public int click(Context ctx) { return -1; }
 }
