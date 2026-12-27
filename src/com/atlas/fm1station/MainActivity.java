@@ -464,6 +464,7 @@ public class MainActivity extends Activity {
             del.setOnClickListener(v -> confirmDeleteSong(r.name));
             row.addView(del, new LinearLayout.LayoutParams(dp(84), dp(40)));
             row.setOnClickListener(v -> openSong(r.name));
+            row.setOnLongClickListener(v -> { askRenameSong(r.name); return true; });
             LinearLayout.LayoutParams lp = full();
             lp.topMargin = dp(8);
             homeList.addView(row, lp);
@@ -501,6 +502,46 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void askRenameSong(String old) {
+        EditText in = new EditText(this);
+        in.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        in.setText(old);
+        in.setSelectAllOnFocus(true);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Rename song")
+                .setView(in)
+                .setPositiveButton("Rename", (d, w) -> renameSong(old, cleanName(in.getText().toString())))
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dlg.show();
+        in.requestFocus();
+        in.selectAll();
+    }
+
+    private void renameSong(String old, String name) {
+        if (name.isEmpty() || name.equals(old)) return;
+        for (SongRow r : listSongs()) if (!r.name.equals(old) && r.name.equalsIgnoreCase(name)) { say("There's already a song called \"" + name + "\"."); return; }
+        int failed = 0;
+        for (Store.Item it : Store.songClips(this, old)) if (!Store.move(this, it.uri, Store.tuneDir(Store.REC_DIR, name))) failed++;
+        for (Store.Item it : Store.songFiles(this, old)) if (!Store.move(this, it.uri, Store.tuneDir(Store.SONG_DIR, name))) failed++;
+        File from = ArrangeActivity.arrangementFile(this, old);
+        if (from.exists()) {
+            try {
+                JSONObject o = new JSONObject(new String(java.nio.file.Files.readAllBytes(from.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                o.put("tune", name);
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(ArrangeActivity.arrangementFile(this, name))) {
+                    out.write(o.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                if (!from.getAbsolutePath().equals(ArrangeActivity.arrangementFile(this, name).getAbsolutePath())) from.delete();
+            } catch (Exception e) {
+                failed++;
+            }
+        }
+        say(failed == 0 ? "Renamed to \"" + name + "\"." : "Renamed, but " + failed + " file" + (failed == 1 ? "" : "s") + " couldn't be moved.");
+        refreshLists();
     }
 
     private void confirmDeleteSong(String name) {

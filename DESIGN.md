@@ -81,7 +81,7 @@ on the FM-1, record those into the same tune, and place them where needed.
   each synth track, engines that need your own samples left out; a random kit, USR/SYN kits left out; "Roll again"),
   Hi-hat for timing (closed hat, lane 4, on beats or 8ths over the pattern, or all hats off; unmutes drums), and
   Click (Sloop global CLICK: OFF / REC / ON). The click is in the USB audio when on, so the import settings check
-  now offers to set CLICK ON -> REC. Add-on methods canJam / randomSounds / hiHat / click. Untested on hardware.
+  now offers to set CLICK ON -> REC. Add-on methods canJam / randomSounds / hiHat / click. Click tested on hardware 12-27 (works); random sounds and hi-hat untested.
 
 ## Constraints (do not break these)
 

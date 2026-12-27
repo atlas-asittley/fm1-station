@@ -154,6 +154,15 @@ final class Store {
         }
     }
 
+    /** Moves one of the app's files to another folder (same name). */
+    static boolean move(Context ctx, Uri uri, String dir) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
+            return ctx.getContentResolver().update(uri, v, null, null) > 0;
+        } catch (Exception e) { return false; }
+    }
+
     static boolean delete(Context ctx, Uri uri) {
         try { return ctx.getContentResolver().delete(uri, null, null) > 0; } catch (Exception e) { return false; }
     }
