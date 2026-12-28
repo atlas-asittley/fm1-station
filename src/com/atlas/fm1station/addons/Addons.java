@@ -11,6 +11,7 @@ public final class Addons {
     public static Addon detect(Context ctx) {
         Addon a = SloopAddon.detect(ctx);
         if (a != null) return a;
-        return new Generic("a firmware this app doesn't know yet");
+        String why = SloopAddon.lastProblem;
+        return new Generic(why == null || why.isEmpty() ? "a firmware this app doesn't know yet" : why);
     }
 }

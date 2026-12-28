@@ -17,17 +17,26 @@ public final class SloopAddon implements Addon {
     private SloopAddon(String version) { this.version = version; }
 
     /** A SloopAddon when the FM-1 answers SLOOP's INFO, else null. */
+    /** Why the last detect found no SLOOP, in plain words. */
+    public static volatile String lastProblem = "";
+
     public static SloopAddon detect(Context ctx) {
-        SloopLink l = null;
-        try {
-            l = SloopLink.open(ctx);
-            SloopBackup.Info info = SloopBackup.info(l);
-            return info.version.toUpperCase().contains("SLOOP") ? new SloopAddon(info.version) : null;
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (l != null) l.close();
+        for (int attempt = 0; attempt < 3; attempt++) {      // the MIDI port can be slow to come back after a recording
+            SloopLink l = null;
+            try {
+                l = SloopLink.open(ctx);
+                SloopBackup.Info info = SloopBackup.info(l);
+                if (info.version.toUpperCase().contains("SLOOP")) { lastProblem = ""; return new SloopAddon(info.version); }
+                lastProblem = "the FM-1 answered as " + info.version + ", not SLOOP";
+                return null;
+            } catch (Exception e) {
+                lastProblem = e.getMessage() == null ? e.toString() : e.getMessage();
+            } finally {
+                if (l != null) l.close();
+            }
+            try { Thread.sleep(800); } catch (InterruptedException ie) { return null; }
         }
+        return null;
     }
 
     @Override public String name() { return version; }

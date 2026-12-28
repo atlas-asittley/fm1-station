@@ -1048,7 +1048,7 @@ public class ArrangeActivity extends Activity {
                     worker.execute(() -> {
                         try {
                             com.atlas.fm1station.addons.Addon a = com.atlas.fm1station.addons.Addons.detect(this);
-                            if (!a.canSaveSongs()) throw new IllegalStateException("not available for this firmware");
+                            if (!a.canSaveSongs()) throw new IllegalStateException("the app couldn't talk to the FM-1 (" + a.name() + ")");
                             a.putSong(this, new JSONObject(Store.readText(this, f.uri)), (x, y) -> { });
                             ui.post(() -> info.setText(n + " is back on the FM-1."));
                         } catch (Exception e) {
