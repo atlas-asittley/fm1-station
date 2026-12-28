@@ -83,6 +83,12 @@ on the FM-1, record those into the same tune, and place them where needed.
   Click (Sloop global CLICK: OFF / REC / ON). The click is in the USB audio when on, so the import settings check
   now offers to set CLICK ON -> REC. Add-on methods canJam / randomSounds / hiHat / click. Click tested on hardware 12-27 (works); random sounds and hi-hat untested.
 
+- 0.34 (owner asked to consolidate buttons; "come up with what you think would be best"): one row — Play (tap
+  play/stop; HOLD: Loop on/off, back to start; label "▶ Play ↻" when looping), Sing, ↶ Undo, ✎ Edit ▾ (Redo, Copy
+  after, Delete, Select all/none, Snap…), ⋯ (Mix, FM-1 menu, help). Bottom row gone. Snap gains 8th and 16th.
+  Mix kept inside ⋯ (it shows every track's volume at once; the track menu shows one). 0.33: tap a gap on a lane
+  drops that lane's recording there.
+
 ## Constraints (do not break these)
 
 - **Firmware-agnostic core.** Users swap FM-1 firmwares (stock, SLOOP, melodee, others). The core of the app may

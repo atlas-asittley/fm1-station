@@ -113,10 +113,9 @@ public class ArrangeActivity extends Activity {
     }
     private LanesView lanes;
     private TextView info;
-    private Button playBtn, snapBtn, copyBtn, delBtn, singBtn, fm1Btn, emptyImport, allBtn, undoBtn, redoBtn;
+    private Button playBtn, singBtn, fm1Btn, emptyImport, undoBtn;
     private FM1Import importer;
-    private Button loopBtn, soloBar;
-    private LinearLayout transportRow;
+    private Button soloBar;
 
     private View scrollRow(LinearLayout row) {
         android.widget.HorizontalScrollView h = new android.widget.HorizontalScrollView(this);
@@ -172,30 +171,6 @@ public class ArrangeActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(true);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        playBtn = button("▶ Play", ACCENT, Color.BLACK);
-        playBtn.setOnClickListener(v -> { if (playing) stop(); else play(); });
-        // second row: playing and recording; it scrolls sideways if a narrow screen can't fit it
-        LinearLayout transport = new LinearLayout(this);
-        transport.setGravity(Gravity.CENTER_VERTICAL);
-        transport.addView(playBtn, btnLp());
-        loopBtn = button("↻ Loop: off", BTN, TEXT);
-        loopBtn.setOnClickListener(v -> {
-            looping = !looping;
-            loopBtn.setText(looping ? "↻ Loop: on" : "↻ Loop: off");
-            loopBtn.setBackground(roundBg(looping ? 0xFF3DD68C : BTN));
-            loopBtn.setTextColor(looping ? Color.BLACK : TEXT);
-            lanes.invalidate();
-        });
-        transport.addView(loopBtn, btnLp());
-        snapBtn = button("Snap: beat", BTN, TEXT);
-        snapBtn.setOnClickListener(v -> cycleSnap());
-        transport.addView(snapBtn, btnLp());
-        Button mixBtn = button("Mix", BTN, TEXT);
-        mixBtn.setOnClickListener(v -> showMixer());
-        top.addView(mixBtn, btnLp());
-        fm1Btn = button("FM-1 ▾", BTN, TEXT);
-        fm1Btn.setOnClickListener(v -> fm1Menu());
-        top.addView(fm1Btn, btnLp());
         Button help = button("?", BTN, ACCENT);
         help.setTextSize(20);
         help.setTypeface(Typeface.DEFAULT_BOLD);
@@ -204,7 +179,32 @@ public class ArrangeActivity extends Activity {
         hl.width = dp(48);
         top.addView(help, hl);
         root.addView(top);
-        transportRow = transport;
+        // one row: Play (hold for loop), Sing, Undo, Edit, More. It scrolls sideways if a narrow screen can't fit it.
+        LinearLayout transport = new LinearLayout(this);
+        transport.setGravity(Gravity.CENTER_VERTICAL);
+        transport.setPadding(0, dp(6), 0, 0);
+        playBtn = button("▶ Play", ACCENT, Color.BLACK);
+        playBtn.setOnClickListener(v -> { if (playing) stop(); else play(); });
+        playBtn.setOnLongClickListener(v -> { playMenu(); return true; });
+        transport.addView(playBtn, btnLp());
+        singBtn = button("🎤 Sing", 0xFFE5484D, TEXT);
+        singBtn.setOnClickListener(v -> { if (take != null && take.isRunning()) take.stop(); else askSing(); });
+        transport.addView(singBtn, btnLp());
+        undoBtn = button("↶", BTN, TEXT);
+        undoBtn.setTextSize(22);
+        undoBtn.setOnClickListener(v -> restore(undo, redo));
+        LinearLayout.LayoutParams ul = btnLp();
+        ul.width = dp(56);
+        transport.addView(undoBtn, ul);
+        Button editBtn = button("✎ Edit ▾", BTN, TEXT);
+        editBtn.setOnClickListener(v -> editMenu());
+        transport.addView(editBtn, btnLp());
+        fm1Btn = button("⋯", BTN, TEXT);
+        fm1Btn.setTextSize(22);
+        fm1Btn.setOnClickListener(v -> moreMenu());
+        LinearLayout.LayoutParams ml = btnLp();
+        ml.width = dp(56);
+        transport.addView(fm1Btn, ml);
         root.addView(scrollRow(transport));
         android.content.SharedPreferences pr = getSharedPreferences("arrange", MODE_PRIVATE);
         if (!pr.getBoolean("helpSeen", false)) {          // the first time, show how it works
@@ -235,31 +235,6 @@ public class ArrangeActivity extends Activity {
         stage.addView(emptyImport, el);
         root.addView(stage, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        bottom.setPadding(0, dp(6), 0, 0);
-        copyBtn = button("Copy after", BTN, TEXT);
-        copyBtn.setOnClickListener(v -> copySelected());
-        delBtn = button("Delete", BTN, TEXT);
-        delBtn.setOnClickListener(v -> deleteSelected());
-        Button addBtn = button("⏮ Start", BTN, TEXT);
-        addBtn.setOnClickListener(v -> { playFrom = 0; playBeat = 0; lanes.scrollBeats = 0; lanes.invalidate(); });
-        undoBtn = button("↶ Undo", BTN, TEXT);
-        undoBtn.setOnClickListener(v -> restore(undo, redo));
-        bottom.addView(undoBtn, btnLp());
-        redoBtn = button("↷ Redo", BTN, TEXT);
-        redoBtn.setOnClickListener(v -> restore(redo, undo));
-        bottom.addView(redoBtn, btnLp());
-        allBtn = button("Select all", BTN, TEXT);
-        allBtn.setOnClickListener(v -> toggleSelectAll());
-        bottom.addView(allBtn, btnLp());
-        bottom.addView(copyBtn, btnLp());
-        bottom.addView(delBtn, btnLp());
-        transportRow.addView(addBtn, btnLp());
-        singBtn = button("🎤 Sing", 0xFFE5484D, TEXT);
-        singBtn.setOnClickListener(v -> { if (take != null && take.isRunning()) take.stop(); else askSing(); });
-        transportRow.addView(singBtn, 2, btnLp());   // right after Play and Loop
-        root.addView(scrollRow(bottom));
         setContentView(root);
         updateButtons();
 
@@ -420,7 +395,7 @@ public class ArrangeActivity extends Activity {
             JSONArray mu = o.optJSONArray("muted");
             if (mu != null) for (int i = 0; i < mu.length(); i++)
                 for (Source s : sources) if (s.name.equals(mu.optString(i))) s.muted = true;
-            ui.post(() -> snapBtn.setText("Snap: " + snapName()));
+            ui.post(() -> lanes.invalidate());
             return true;
         } catch (Exception e) {
             return false;
@@ -471,13 +446,67 @@ public class ArrangeActivity extends Activity {
 
     // ---- editing ------------------------------------------------------------------------------------
 
-    private void cycleSnap() {
-        snap = snap == 4 ? 1 : snap == 1 ? 0.25 : snap == 0.25 ? 0 : 4;
-        snapBtn.setText("Snap: " + snapName());
-        save();
+    private static final double[] SNAPS = {4, 1, 0.5, 0.25, 0};
+    private static final String[] SNAP_NAMES = {"Bar", "Beat (quarter note)", "8th note", "16th note", "Off (anywhere)"};
+
+    private String snapName() { return snap == 4 ? "bar" : snap == 1 ? "beat" : snap == 0.5 ? "8th" : snap == 0.25 ? "16th" : "off"; }
+
+    private void snapMenu() {
+        int now = 0;
+        for (int k = 0; k < SNAPS.length; k++) if (Math.abs(SNAPS[k] - snap) < 1e-9) now = k;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Clips snap to")
+                .setSingleChoiceItems(SNAP_NAMES, now, (d, w) -> { snap = SNAPS[w]; save(); d.dismiss(); lanes.invalidate(); })
+                .show();
     }
 
-    private String snapName() { return snap == 4 ? "bar" : snap == 1 ? "beat" : snap == 0.25 ? "¼ beat" : "off"; }
+    private void setLooping(boolean on) {
+        looping = on;
+        playBtn.setText(playLabel());
+        lanes.invalidate();
+    }
+
+    private String playLabel() { return playing ? "■ Stop" : looping ? "▶ Play ↻" : "▶ Play"; }
+
+    /** Hold Play: loop and start. */
+    private void playMenu() {
+        String[] opts = {looping ? "↻  Loop is ON: tap to turn it off" : "↻  Loop is off: tap to turn it on", "⏮  Back to the start"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Play")
+                .setItems(opts, (d, w) -> {
+                    if (w == 0) setLooping(!looping);
+                    else { playFrom = 0; playBeat = 0; lanes.scrollBeats = 0; lanes.invalidate(); }
+                })
+                .show();
+    }
+
+    private void editMenu() {
+        syncSel();
+        int n = sel.size();
+        java.util.List<String> o = new java.util.ArrayList<>();
+        java.util.List<Runnable> r = new java.util.ArrayList<>();
+        if (!redo.isEmpty()) { o.add("↷  Redo"); r.add(() -> restore(redo, undo)); }
+        o.add(n > 1 ? "⧉  Copy these " + n + " after" : "⧉  Copy after"); r.add(() -> { if (sel.isEmpty()) info.setText("Tap a clip first."); else copySelected(); });
+        o.add(n > 1 ? "🗑  Delete these " + n : "🗑  Delete"); r.add(() -> { if (sel.isEmpty()) info.setText("Tap a clip first."); else deleteSelected(); });
+        boolean all = n == items.size() && !items.isEmpty();
+        o.add(all ? "☐  Select none" : "☑  Select all"); r.add(this::toggleSelectAll);
+        o.add("▦  Snap: " + snapName() + "…"); r.add(this::snapMenu);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(n == 0 ? "Edit" : n == 1 ? "Edit: 1 clip picked" : "Edit: " + n + " clips picked")
+                .setItems(o.toArray(new String[0]), (d, w) -> r.get(w).run())
+                .show();
+    }
+
+    private void moreMenu() {
+        if (importer != null && importer.isRunning()) { importer.stop(); return; }
+        new android.app.AlertDialog.Builder(this)
+                .setItems(new String[]{"🎚  Mix: every track's volume", "⬇  FM-1: import, put back, sounds, click…", "?  How the lanes work"}, (d, w) -> {
+                    if (w == 0) showMixer();
+                    else if (w == 1) fm1Menu();
+                    else GestureHelp.show(this);
+                })
+                .show();
+    }
 
     /** Copies everything selected as one block, right after the block's end, keeping their places relative to each other. */
     private void copySelected() {
@@ -536,20 +565,12 @@ public class ArrangeActivity extends Activity {
     }
 
     private void updateButtons() {
-        boolean any = !sel.isEmpty();
-        copyBtn.setEnabled(any);
-        delBtn.setEnabled(any);
-        copyBtn.setAlpha(any ? 1f : 0.4f);
-        delBtn.setAlpha(any ? 1f : 0.4f);
-        copyBtn.setText(sel.size() > 1 ? "Copy " + sel.size() + " after" : "Copy after");
         if (undoBtn != null) { undoBtn.setEnabled(!undo.isEmpty()); undoBtn.setAlpha(undo.isEmpty() ? 0.4f : 1f); }
-        if (redoBtn != null) { redoBtn.setEnabled(!redo.isEmpty()); redoBtn.setAlpha(redo.isEmpty() ? 0.4f : 1f); }
         if (soloBar != null) {
             boolean anySolo = false;
             for (Source x : sources) if (x.solo) anySolo = true;
             soloBar.setVisibility(anySolo ? View.VISIBLE : View.GONE);
         }
-        if (allBtn != null) allBtn.setText(sel.size() == items.size() && !items.isEmpty() ? "Select none" : "Select all");
     }
 
     private double framesPerBeat() { return rate * 60.0 / bpm; }
@@ -583,7 +604,7 @@ public class ArrangeActivity extends Activity {
             lanes.followPlayhead();
             lanes.invalidate();
             if (playing) ui.postDelayed(this, 33);
-            else playBtn.setText("▶ Play");
+            else playBtn.setText(playLabel());
         }
     };
 
@@ -592,7 +613,7 @@ public class ArrangeActivity extends Activity {
         Thread t = player;
         if (t != null) try { t.join(500); } catch (InterruptedException ignored) { }
         player = null;
-        if (playBtn != null) playBtn.setText("▶ Play");
+        if (playBtn != null) playBtn.setText(playLabel());
     }
 
     /** Adds the arrangement's frames [frame, frame + n) into out (stereo). Edits while playing are heard. */
@@ -993,14 +1014,14 @@ public class ArrangeActivity extends Activity {
                         + " The new parts arrive as new lanes at the white line.")
                 .setPositiveButton("Import", (d, w) -> {
                     save();
-                    fm1Btn.setText("■ Stop import");
+                    fm1Btn.setText("■");
                     emptyImport.setEnabled(false);
                     importer = new FM1Import(this, tune, sources.isEmpty() ? 0 : bpm, worker, new FM1Import.Ui() {
                         @Override public void say(String s) { ui.post(() -> info.setText(s)); }
 
                         @Override public void finished(boolean ok) {
                             ui.post(() -> {
-                                fm1Btn.setText("FM-1 ▾");
+                                fm1Btn.setText("⋯");
                                 emptyImport.setEnabled(true);
                                 if (ok) reload();
                             });

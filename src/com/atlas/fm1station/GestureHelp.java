@@ -58,12 +58,12 @@ final class GestureHelp {
         list.addView(top);
 
         add(a, list, SCROLL, "Scroll bars", "Drag the bar along the bottom to go left and right, the one on the right to go up and down.");
-        add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out. (Moved a clip by accident? Undo.)");
-        add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways. With Loop on, the green band shows what repeats: the selected clips, or the whole song.");
+        add(a, list, PINCH, "Two fingers, pinch", "Zoom in or out. (Moved a clip by accident? ↶ undoes it.)");
+        add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways. Hold Play to turn Loop on (Play shows ↻); the green band shows what repeats: the selected clips, or the whole song.");
         add(a, list, NAMES, "Track names", "Tap: its menu (mute, solo, volume & effects, rename, delete). Drag: scroll up and down.");
-        add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
-        add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it. Or tap an empty spot on a lane: its recording drops in there.");
-        add(a, list, GROUP, "Hold clips to pick several", "Hold a clip to add it. Then taps add or remove, Copy after copies them all as a block, and dragging one moves them all. Select all picks everything; tap to leave some out.");
+        add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Edit ▸ Snap: bar, beat, 8th, 16th).");
+        add(a, list, COPY, "Tap a clip, then Edit ▸ Copy after", "A copy lands right after it. Or tap an empty spot on a lane: its recording drops in there.");
+        add(a, list, GROUP, "Hold clips to pick several", "Hold a clip to add it. Then taps add or remove, Edit ▸ Copy after copies them all as a block, and dragging one moves them all. Edit ▸ Select all picks everything; tap to leave some out.");
         add(a, list, TRIM, "Tap a clip, then drag an end", "Shorter, or longer: past its end it repeats.");
 
         ScrollView sv = new ScrollView(a);
