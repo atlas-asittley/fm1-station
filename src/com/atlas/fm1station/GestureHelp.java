@@ -62,7 +62,7 @@ final class GestureHelp {
         add(a, list, RULER, "Bar numbers", "Tap: play from there. Drag: scroll sideways. With Loop on, the green band shows what repeats: the selected clips, or the whole song.");
         add(a, list, NAMES, "Track names", "Tap: its menu (mute, solo, volume & effects, rename, delete). Drag: scroll up and down.");
         add(a, list, MOVE, "One finger on a clip", "Move it. It snaps to the grid (Snap button: bar, beat, ¼ beat).");
-        add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it.");
+        add(a, list, COPY, "Tap a clip, then Copy after", "A copy lands right after it. Or tap an empty spot on a lane: its recording drops in there.");
         add(a, list, GROUP, "Hold clips to pick several", "Hold a clip to add it. Then taps add or remove, Copy after copies them all as a block, and dragging one moves them all. Select all picks everything; tap to leave some out.");
         add(a, list, TRIM, "Tap a clip, then drag an end", "Shorter, or longer: past its end it repeats.");
 

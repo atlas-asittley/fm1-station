@@ -1287,6 +1287,27 @@ public class ArrangeActivity extends Activity {
 
         double beatOf(float x) { return scrollBeats + (x - labelW) / pxPerBeat; }
 
+        /** Puts the lane's whole recording at the tapped spot (snapped down to the grid), cut short before the next clip. */
+        void dropAt(int lane, double beat) {
+            if (lane < 0 || lane >= sources.size() || beat < 0) return;
+            double start = snap > 0 ? Math.floor(beat / snap) * snap : beat;
+            double len = sources.get(lane).beats, next = Double.MAX_VALUE;
+            synchronized (items) {
+                for (Item y : items) {
+                    if (y.lane != lane) continue;
+                    if (y.start <= start + 1e-6 && y.start + y.length > start + 1e-6) start = y.start + y.length;   // snapped into a clip: just after it
+                }
+                for (Item y : items) if (y.lane == lane && y.start > start + 1e-6) next = Math.min(next, y.start);
+            }
+            len = Math.min(len, next - start);
+            if (len < minLen() - 1e-6) return;
+            remember();
+            Item x = new Item();
+            x.lane = lane; x.start = start; x.offset = 0; x.length = len;
+            synchronized (items) { items.add(x); }
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+
         double snapTo(double b) { return snap <= 0 ? b : Math.round(b / snap) * snap; }
 
         double minLen() { return snap > 0 ? snap : 0.05; }
@@ -1626,6 +1647,7 @@ public class ArrangeActivity extends Activity {
                         else if (mode == LEFT || mode == RIGHT) { /* tapped a handle: keep the selection */ }
                         else if (touched != null && sel.size() > 1) { if (!sel.remove(touched)) sel.add(touched); }  // group: tap toggles
                         else if (touched != null) { boolean was = sel.contains(touched); sel.clear(); if (!was) sel.add(touched); }
+                        else if (mode == EMPTY && sel.isEmpty()) dropAt(laneAt(downY), beatOf(x));   // tap a gap: that lane's clip goes there
                         else sel.clear();
                     } else if (touched != null && mode != PAN && mode != RULER && !(sel.size() > 1 && sel.contains(touched))) {
                         sel.clear();
