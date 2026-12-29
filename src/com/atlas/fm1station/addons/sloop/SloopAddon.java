@@ -293,6 +293,24 @@ public final class SloopAddon implements Addon {
             } catch (Exception ignored) {
                 // names are a nicety
             }
+            try {                                              // the drum kit's name, e.g. "Drums · 909"
+                int[] in = l.request(SloopLink.INFO, new int[0], 1000, 2);
+                int i = 0;
+                while (i < in.length && in[i] != 0) i++;
+                int nEng = in[i + 1], pE0 = in[i + 5];
+                int[] tr = l.request(27, new int[0], 500, 1);
+                int sel = tr[0];
+                for (int t = 0; t < 4 && 2 + t * 6 < tr.length; t++) {
+                    if (tr[2 + t * 6] < nEng) continue;        // the drum track has engine byte NENGINES
+                    if (sel != t) l.request(27, new int[]{t}, 500, 1);   // DESC of P_E0 lists kits only with the drums selected
+                    Desc kit = desc(l, 0, pE0);
+                    int k = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, pE0}, 500, 1), 2) - kit.min;
+                    if (sel != t) l.request(27, new int[]{sel}, 500, 1);
+                    if (k >= 0 && k < kit.names.size() && !kit.names.get(k).isEmpty())
+                        names[t] = "Drums · " + kit.names.get(k).replace('/', '-');
+                }
+            } catch (Exception ignored) {
+            }
             Track[] out = new Track[4];
             for (int t = 0; t < 4; t++) {
                 int steps = v14(l.request(SloopLink.TRACK_PARAM, new int[]{t, len}, 500, 1), 2);
